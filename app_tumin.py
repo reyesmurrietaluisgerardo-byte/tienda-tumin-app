@@ -1,0 +1,636 @@
+import os
+import re
+import json
+import time
+import shutil
+import socket
+import pandas as pd
+import openpyxl
+import pdfplumber
+import streamlit as st
+from PIL import Image
+from google import genai
+from google.genai import types
+
+# ==============================================================================
+# 1. CONFIGURACIÓN DE RUTAS DE TIENDA TUMIN
+# ==============================================================================
+BASE_DIR                  = r"G:\My Drive\Tienda_Tumin_Inventario"
+CARPETA_ENTRADAS          = os.path.join(BASE_DIR, "1_Entradas_Nuevas")
+CARPETA_PROCESADOS        = os.path.join(BASE_DIR, "2_Procesados_Historial")
+CARPETA_SALIDA            = os.path.join(BASE_DIR, "3_Listos_Para_Eleventa")
+CARPETA_IMPORTADOS        = os.path.join(BASE_DIR, "4_Importados_Eleventa_OK")
+ARCHIVO_DICCIONARIO       = os.path.join(BASE_DIR, "diccionario_maestro_Tumin_v3.xlsx")
+ARCHIVO_API_KEY           = os.path.join(BASE_DIR, "gemini_api_key.txt")
+ARCHIVO_HISTORIAL         = os.path.join(BASE_DIR, "historial_entradas_tumin.xlsx")
+ARCHIVO_INVENTARIO_ACTUAL = r"C:\Tumin_Temp\inventario_actual_eleventa.xlsx"
+
+for c in [CARPETA_ENTRADAS, CARPETA_PROCESADOS, CARPETA_SALIDA, CARPETA_IMPORTADOS]:
+    os.makedirs(c, exist_ok=True)
+
+st.set_page_config(page_title="Tienda Tumin IA - Inventario", page_icon="🛒", layout="wide")
+
+
+# ==============================================================================
+# 2. DICCIONARIO, CATÁLOGO ELEVENTA E HISTORIAL
+# ==============================================================================
+def cargar_diccionarios():
+    df_main = pd.read_excel(ARCHIVO_DICCIONARIO, sheet_name="Diccionario_Maestro", dtype=str)
+    df_main["Piezas_Por_Paquete"] = pd.to_numeric(df_main["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
+    df_main["Identificador_Ticket"] = df_main["Identificador_Ticket"].fillna("").str.strip().str.upper()
+    df_main["Proveedor"] = df_main["Proveedor"].fillna("").str.strip().str.upper()
+    df_main["Ignorar"] = df_main["Ignorar"].fillna("NO").str.strip().str.upper()
+
+    df_combos = pd.read_excel(ARCHIVO_DICCIONARIO, sheet_name="Reglas_Combos_Mixtos", skiprows=2, dtype=str)
+    df_combos["ID_Combo_Juntos"] = df_combos["ID_Combo_Juntos"].fillna("").str.strip()
+    df_combos["Piezas_Componente"] = pd.to_numeric(df_combos["Piezas_Componente"], errors="coerce").fillna(1).astype(int)
+    df_combos["Proporcion_Costo"] = pd.to_numeric(df_combos["Proporcion_Costo"], errors="coerce").fillna(1.0).astype(float)
+    return df_main, df_combos
+
+
+def cargar_catalogo_eleventa():
+    """Lee el catálogo exportado de eleventa para ayudar a la IA a empatar productos nuevos."""
+    if not os.path.exists(ARCHIVO_INVENTARIO_ACTUAL):
+        return []
+    df_inv = pd.read_excel(ARCHIVO_INVENTARIO_ACTUAL, dtype=str)
+    col_cod = "Código" if "Código" in df_inv.columns else ("Codigo" if "Codigo" in df_inv.columns else None)
+    col_desc = "Descripción" if "Descripción" in df_inv.columns else ("Descripcion" if "Descripcion" in df_inv.columns else None)
+    if not col_cod or not col_desc:
+        return []
+    sub = df_inv[[col_cod, col_desc]].dropna().head(400)
+    return [{"Codigo_Eleventa": r[col_cod].strip(), "Producto_Eleventa": r[col_desc].strip()} for _, r in sub.iterrows()]
+
+
+def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
+    df_actual, _ = cargar_diccionarios()
+    existe = df_actual[
+        (df_actual["Proveedor"] == proveedor.strip().upper()) &
+        (df_actual["Identificador_Ticket"] == id_ticket.strip().upper())
+    ]
+    if not existe.empty:
+        return False
+
+    wb = openpyxl.load_workbook(ARCHIVO_DICCIONARIO)
+    ws = wb["Diccionario_Maestro"]
+    ws.append([
+        proveedor.strip().upper(),
+        id_ticket.strip().upper(),
+        ref_ticket.strip(),
+        codigo_el.strip(),
+        prod_el.strip(),
+        int(piezas_paq),
+        "NO"
+    ])
+    wb.save(ARCHIVO_DICCIONARIO)
+    return True
+
+
+def registrar_historial_compras(df_agrupado, proveedor_origen, empleado):
+    fecha_hoy = time.strftime("%Y-%m-%d %H:%M:%S")
+    df_reg = df_agrupado.copy()
+    df_reg.insert(0, "Fecha", fecha_hoy)
+    df_reg.insert(1, "Proveedor_Origen", proveedor_origen)
+    df_reg.insert(2, "Subido_Por", empleado)
+
+    if os.path.exists(ARCHIVO_HISTORIAL):
+        df_prev = pd.read_excel(ARCHIVO_HISTORIAL, dtype={"Codigo": str})
+        df_total = pd.concat([df_prev, df_reg], ignore_index=True)
+    else:
+        df_total = df_reg
+
+    df_total.to_excel(ARCHIVO_HISTORIAL, index=False)
+
+
+# ==============================================================================
+# 3. LECTORES (EXCEL, COCA PDF, AURRERA PDF Y VISIÓN GEMINI AUTO-APRENDIZAJE)
+# ==============================================================================
+def obtener_factor_empaque(nombre_upper):
+    if "3L" in nombre_upper or "3LT" in nombre_upper:
+        return 4
+    if "2.5L" in nombre_upper and (" R" in nombre_upper or "RETORNABLE" in nombre_upper or "2.5LR" in nombre_upper):
+        return 8
+    if ("500ML" in nombre_upper or "VIDRIO" in nombre_upper) and ("VR" in nombre_upper or "VIDRIO" in nombre_upper or "RETORNABLE" in nombre_upper):
+        return 24
+    if "2L" in nombre_upper or "2LT" in nombre_upper:
+        return 4
+    if any(k in nombre_upper for k in ["POWERADE", "JUGO", "VALLE", "FRUTSI", "FUZE", "GENEROSA", "1L", "1LT"]):
+        return 6
+    return 12
+
+
+def buscar_codigo_en_diccionario(nombre_upper, diccionario_coca):
+    if "SABORES" in nombre_upper and "MEZCLADA" not in nombre_upper:
+        return "PENDIENTE_ALTA", f"REVISAR SABORES: {nombre_upper}"
+    palabras_clave = [w for w in re.findall(r'[A-Z0-9\.]+', nombre_upper) if w not in ["COMPRA", "NR", "PET", "LATA", "VIDRIO", "VR", "R"]]
+    for _, row in diccionario_coca.iterrows():
+        cod = str(row["Codigo_Eleventa"]).strip()
+        if cod == "PENDIENTE_ALTA":
+            continue
+        ref = str(row["Referencia_Ticket"]).upper()
+        if len(palabras_clave) >= 2 and all(tok in ref for tok in palabras_clave[:2]):
+            return cod, row["Producto_Eleventa"]
+    return "PENDIENTE_ALTA", nombre_upper
+
+
+def interpretar_combo_dinamico(texto_promo, cant_combos_pedidos, costo_total_linea, diccionario_coca):
+    texto_limpio = re.sub(r'^Compra\s+', '', texto_promo.strip(), flags=re.IGNORECASE)
+    secciones = texto_limpio.split("=")
+    lado_izq = secciones[0].strip()
+    lado_der = secciones[1].strip() if len(secciones) > 1 else ""
+    partes = [p.strip() for p in lado_izq.split("+") if p.strip()]
+    if lado_der and "HASTA" not in lado_der.upper() and "%" not in lado_der:
+        partes.append(lado_der)
+
+    componentes = []
+    for parte in partes:
+        m_cant = re.match(r'^(\d+)\s+(.+)$', parte)
+        if m_cant:
+            cant_paq = int(m_cant.group(1)) * cant_combos_pedidos
+            nombre = m_cant.group(2).strip()
+        else:
+            cant_paq = 1 * cant_combos_pedidos
+            nombre = parte.strip()
+
+        nombre_up = nombre.upper()
+        if "MEZCLADA" in nombre_up and "2L" in nombre_up:
+            sabores_2l = [
+                ("Sidral Mundet 2L", "7501055340002", 2 * cant_paq),
+                ("Sprite 2L", "7501055305650", 2 * cant_paq),
+                ("Fresca 2L", "7501055303885", 2 * cant_paq),
+                ("Fanta Naranja 2L", "PENDIENTE_ALTA", 2 * cant_paq),
+            ]
+            for desc_s, cod_s, pzs_s in sabores_2l:
+                componentes.append({"Codigo": cod_s, "Descripcion": desc_s, "Piezas": pzs_s})
+            continue
+
+        factor = obtener_factor_empaque(nombre_up)
+        piezas = cant_paq * factor
+        cod_el, desc_el = buscar_codigo_en_diccionario(nombre_up, diccionario_coca)
+        componentes.append({"Codigo": cod_el, "Descripcion": desc_el, "Piezas": piezas})
+
+    total_piezas = sum(c["Piezas"] for c in componentes)
+    if total_piezas > 0:
+        costo_unit = round(costo_total_linea / total_piezas, 2)
+        for c in componentes:
+            c["Precio Costo"] = costo_unit
+            c["Existencia"] = c["Piezas"]
+    return componentes
+
+
+def parsear_excel_proveedores(ruta_excel):
+    items = []
+    wb = openpyxl.load_workbook(ruta_excel, data_only=True)
+    mapa_hojas = {"Pedido_Jorge": "JORGE", "Pedido_Claudio": "CLAUDIO"}
+    for nombre_hoja, proveedor in mapa_hojas.items():
+        if nombre_hoja not in wb.sheetnames:
+            continue
+        ws = wb[nombre_hoja]
+        for row in range(3, ws.max_row + 1):
+            id_interno = ws.cell(row=row, column=6).value
+            precio = ws.cell(row=row, column=2).value
+            cantidad = ws.cell(row=row, column=3).value
+            if not id_interno or str(id_interno).strip() == "IGNORAR_ENVASE":
+                continue
+            if isinstance(cantidad, (int, float)) and cantidad > 0:
+                items.append({
+                    "Proveedor": proveedor,
+                    "ID": str(id_interno).strip().upper(),
+                    "Texto_Original": str(ws.cell(row=row, column=1).value or ""),
+                    "Cantidad": int(cantidad),
+                    "Costo_Total_Linea": float(precio) * int(cantidad)
+                })
+    return items
+
+
+def parsear_coca(ruta_pdf):
+    items = []
+    with pdfplumber.open(ruta_pdf) as pdf:
+        for page in pdf.pages:
+            for tabla in page.extract_tables():
+                for fila in tabla:
+                    if not fila or len(fila) < 6:
+                        continue
+                    ids = [x.strip() for x in str(fila[0] or "").split("\n") if x.strip()]
+                    prods = [x.strip() for x in str(fila[1] or "").split("\n") if x.strip()]
+                    cants = [x.strip() for x in str(fila[3] or "").split("\n") if x.strip()]
+                    totales = [x.strip() for x in str(fila[5] or "").split("\n") if x.strip()]
+                    if len(ids) == len(cants) == len(totales) and len(ids) > 0:
+                        for idx, (id_prod, cant_s, tot_s) in enumerate(zip(ids, cants, totales)):
+                            if id_prod.isdigit() and len(id_prod) <= 8:
+                                try:
+                                    cant = int(cant_s)
+                                    clean_tot = tot_s.replace("$", "").replace(",", "").strip()
+                                    costo_total = 0.0 if "pts" in clean_tot.lower() else float(clean_tot)
+                                    items.append({
+                                        "Proveedor": "COCA",
+                                        "ID": id_prod,
+                                        "Texto_Original": prods[idx] if idx < len(prods) else "",
+                                        "Cantidad": cant,
+                                        "Costo_Total_Linea": costo_total
+                                    })
+                                except ValueError:
+                                    continue
+    return items
+
+
+def parsear_aurrera(ruta_pdf):
+    items = []
+    texto_completo = ""
+    with pdfplumber.open(ruta_pdf) as pdf:
+        for page in pdf.pages:
+            texto_completo += (page.extract_text() or "") + "\n"
+    lineas = texto_completo.split("\n")
+    for i, linea in enumerate(lineas):
+        match_upc = re.search(r'\b(0\d{13}|\d{13})\b', linea)
+        if match_upc:
+            upc = match_upc.group(1)
+            bloque = " ".join(lineas[i:min(i+4, len(lineas))])
+            match_mult = re.search(r'(\d+)\s*X\s*\$\s*([\d,]+\.\d{2})', bloque)
+            if match_mult:
+                cantidad = int(match_mult.group(1))
+                costo_unit = float(match_mult.group(2).replace(",", ""))
+                items.append({
+                    "Proveedor": "AURRERA",
+                    "ID": upc,
+                    "Texto_Original": linea.strip(),
+                    "Cantidad": cantidad,
+                    "Costo_Total_Linea": cantidad * costo_unit
+                })
+            else:
+                match_precio = re.findall(r'\$\s*([\d,]+\.\d{2})', bloque)
+                if match_precio:
+                    costo = float(match_precio[-1].replace(",", ""))
+                    if "DOMICILI" not in bloque.upper() and costo > 0.05:
+                        items.append({
+                            "Proveedor": "AURRERA",
+                            "ID": upc,
+                            "Texto_Original": linea.strip(),
+                            "Cantidad": 1,
+                            "Costo_Total_Linea": costo
+                        })
+    return items
+
+
+def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
+    with open(ARCHIVO_API_KEY, "r", encoding="utf-8") as f:
+        api_key = f.read().strip()
+
+    client = genai.Client(api_key=api_key)
+    img = Image.open(ruta_imagen)
+
+    catalogo_dic = diccionario_df[
+        ["Proveedor", "Identificador_Ticket", "Referencia_Ticket", "Producto_Eleventa", "Codigo_Eleventa", "Piezas_Por_Paquete"]
+    ].to_dict(orient="records")
+    catalogo_eleventa = cargar_catalogo_eleventa()
+
+    prompt = f"""
+    Eres el agente inteligente de inventario de Tienda Tumin (abarrotes en México).
+    Analiza la foto de este ticket/nota de proveedor (Bimbo, Marinela, Sabritas, Lala, Coca-Cola, etc.).
+
+    1. Revisa primero si el producto ya existe en el DICCIONARIO MAESTRO:
+       {json.dumps(catalogo_dic[:150], ensure_ascii=False)}
+
+    2. Si NO está en el Diccionario Maestro, busca si existe en el CATÁLOGO DE ELEVENTA DE LA TIENDA:
+       {json.dumps(catalogo_eleventa[:250], ensure_ascii=False)}
+       Si encuentras el producto equivalente en el catálogo de eleventa, llena "codigo_eleventa_sugerido" con su código exacto, "nombre_eleventa_sugerido" con su nombre en eleventa, y "piezas_por_paquete" (ej. 1 si se vende por pieza/bolsa individual, o el número de piezas si viene en caja/tira). Si no existe en ninguno, pon "PENDIENTE_ALTA".
+
+    Responde ÚNICAMENTE con un JSON válido (sin markdown):
+    {{
+      "proveedor": "NOMBRE_PROVEEDOR_EN_MAYUSCULAS",
+      "items": [
+        {{
+          "id_ticket": "clave o código corto en el ticket (o nombre abreviado en mayúsculas si no trae clave)",
+          "descripcion_ticket": "descripción exacta como viene en el ticket",
+          "cantidad": 1,
+          "costo_total_linea": 0.00,
+          "codigo_eleventa_sugerido": "código encontrado o PENDIENTE_ALTA",
+          "nombre_eleventa_sugerido": "nombre en eleventa",
+          "piezas_por_paquete": 1
+        }}
+      ]
+    }}
+    """
+
+    response = client.models.generate_content(
+        model="gemini-2.5-flash",
+        contents=[img, prompt],
+        config=types.GenerateContentConfig(temperature=0.1)
+    )
+
+    texto_resp = response.text.strip()
+    texto_resp = re.sub(r'^```json\s*|\s*```$', '', texto_resp, flags=re.IGNORECASE).strip()
+    datos = json.loads(texto_resp)
+
+    proveedor = str(datos.get("proveedor", "TICKET_FOTO")).strip().upper()
+    items = []
+    aprendidos = []
+
+    for it in datos.get("items", []):
+        cant = float(it.get("cantidad", 1))
+        costo_tot = float(it.get("costo_total_linea", 0))
+        id_tk = str(it.get("id_ticket", "")).strip().upper()
+        desc_tk = str(it.get("descripcion_ticket", "")).strip()
+        cod_sug = str(it.get("codigo_eleventa_sugerido", "PENDIENTE_ALTA")).strip()
+        nom_sug = str(it.get("nombre_eleventa_sugerido", desc_tk)).strip()
+        pzs_paq = int(it.get("piezas_por_paquete", 1) or 1)
+
+        # Auto-aprendizaje: si la IA lo empató contra eleventa y no estaba en el diccionario, lo guarda sola
+        if cod_sug and cod_sug != "PENDIENTE_ALTA" and id_tk:
+            fue_nuevo = guardar_en_diccionario(proveedor, id_tk, desc_tk, cod_sug, nom_sug, pzs_paq)
+            if fue_nuevo:
+                aprendidos.append(f"{proveedor}: {desc_tk} -> {nom_sug} ({cod_sug})")
+
+        if cant > 0:
+            items.append({
+                "Proveedor": proveedor,
+                "ID": id_tk,
+                "Texto_Original": desc_tk,
+                "Cantidad": int(cant) if cant.is_integer() else cant,
+                "Costo_Total_Linea": costo_tot
+            })
+    return items, proveedor, aprendidos
+
+
+def analizar_archivo_subido(ruta_archivo):
+    nombre = os.path.basename(ruta_archivo)
+    ext = os.path.splitext(nombre)[1].lower()
+    diccionario, combos_mixtos = cargar_diccionarios()
+    diccionario_coca = diccionario[diccionario["Proveedor"] == "COCA"]
+    proveedor_detectado = "VARIOS"
+    aprendidos = []
+
+    if ext in [".xlsx", ".xls"]:
+        crudos = parsear_excel_proveedores(ruta_archivo)
+        proveedor_detectado = "EXCEL_PROVEEDOR"
+    elif ext == ".pdf":
+        with pdfplumber.open(ruta_archivo) as pdf:
+            texto_p1 = pdf.pages[0].extract_text() or ""
+        if "Bodega Aurrera" in texto_p1 or "WAL MART" in texto_p1:
+            crudos = parsear_aurrera(ruta_archivo)
+            proveedor_detectado = "AURRERA"
+        elif "Juntos+" in texto_p1 or "Número de pedido" in texto_p1:
+            crudos = parsear_coca(ruta_archivo)
+            proveedor_detectado = "COCA"
+        else:
+            return [], [], "PDF_NO_RECONOCIDO", []
+    elif ext in [".jpg", ".jpeg", ".png", ".webp"]:
+        crudos, proveedor_detectado, aprendidos = parsear_foto_con_gemini(ruta_archivo, diccionario)
+        # Recargamos diccionario por si la IA acaba de aprender productos nuevos
+        diccionario, combos_mixtos = cargar_diccionarios()
+    else:
+        return [], [], "FORMATO_NO_SOPORTADO", []
+
+    filas_eleventa = []
+    pendientes = []
+
+    for item in crudos:
+        if item["Proveedor"] == "COCA" and item["ID"] in combos_mixtos["ID_Combo_Juntos"].values:
+            sub_items = combos_mixtos[combos_mixtos["ID_Combo_Juntos"] == item["ID"]]
+            for _, comp in sub_items.iterrows():
+                if comp["Codigo_Eleventa_Componente"] == "PENDIENTE_ALTA":
+                    pendientes.append(item)
+                    continue
+                piezas = item["Cantidad"] * comp["Piezas_Componente"]
+                costo_comp = item["Costo_Total_Linea"] * comp["Proporcion_Costo"]
+                costo_unit = round(costo_comp / piezas, 2) if piezas > 0 else 0.0
+                filas_eleventa.append({
+                    "Codigo": comp["Codigo_Eleventa_Componente"],
+                    "Descripcion": comp["Producto_Eleventa"],
+                    "Precio Costo": costo_unit,
+                    "Existencia": piezas
+                })
+            continue
+
+        match = diccionario[
+            (diccionario["Proveedor"] == item["Proveedor"]) &
+            (diccionario["Identificador_Ticket"] == item["ID"])
+        ]
+
+        if match.empty and item["Proveedor"] == "COCA" and (len(item["ID"]) >= 7 or "=" in item["Texto_Original"]):
+            componentes = interpretar_combo_dinamico(
+                item["Texto_Original"], item["Cantidad"], item["Costo_Total_Linea"], diccionario_coca
+            )
+            if not componentes:
+                pendientes.append(item)
+            else:
+                for comp in componentes:
+                    if comp["Codigo"] == "PENDIENTE_ALTA":
+                        pendientes.append({
+                            "Proveedor": "COCA_PROMO",
+                            "ID": item["ID"],
+                            "Texto_Original": comp["Descripcion"],
+                            "Cantidad": comp["Existencia"],
+                            "Costo_Total_Linea": round(comp["Precio Costo"] * comp["Existencia"], 2)
+                        })
+                    else:
+                        filas_eleventa.append({
+                            "Codigo": comp["Codigo"],
+                            "Descripcion": comp["Descripcion"],
+                            "Precio Costo": comp["Precio Costo"],
+                            "Existencia": comp["Existencia"]
+                        })
+            continue
+
+        if match.empty or match.iloc[0]["Codigo_Eleventa"] == "PENDIENTE_ALTA":
+            pendientes.append(item)
+            continue
+
+        reg = match.iloc[0]
+        if reg["Ignorar"] == "SI":
+            continue
+
+        piezas = item["Cantidad"] * reg["Piezas_Por_Paquete"]
+        costo_unit = round(item["Costo_Total_Linea"] / piezas, 2) if piezas > 0 else 0.0
+
+        filas_eleventa.append({
+            "Codigo": reg["Codigo_Eleventa"],
+            "Descripcion": reg["Producto_Eleventa"],
+            "Precio Costo": costo_unit,
+            "Existencia": piezas
+        })
+
+    return filas_eleventa, pendientes, proveedor_detectado, aprendidos
+
+
+def obtener_ip_local():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "localhost"
+
+
+# ==============================================================================
+# 4. INTERFAZ VISUAL DE LA APP TIENDA TUMIN IA
+# ==============================================================================
+st.title("🛒 Tienda Tumin IA — Control de Inventario")
+ip_red = obtener_ip_local()
+st.caption(f"📲 Red local: **http://{ip_red}:8501** | 🌐 Para datos móviles activa el túnel Cloudflare en el lanzador")
+
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📸 1. Subir Ticket / Pedido",
+    "📚 2. Diccionario y Altas Rápidas",
+    "📈 3. Proyección de Demanda",
+    "⚠️ 4. Alertas y Estado"
+])
+
+with tab1:
+    st.subheader("Cargar mercancía nueva")
+    col_u1, col_u2 = st.columns([1, 2])
+    with col_u1:
+        empleado = st.text_input("¿Quién sube el ticket?", value="Mostrador")
+        modo_entrada = st.radio("Método de captura:", ["Subir archivo (Foto / PDF / Excel)", "Tomar foto con cámara"])
+
+    archivo_cargado = None
+    if modo_entrada == "Subir archivo (Foto / PDF / Excel)":
+        archivo_cargado = st.file_uploader(
+            "Selecciona la foto del ticket (Bimbo, Marinela, Sabritas...), PDF o Excel",
+            type=["jpg", "jpeg", "png", "webp", "pdf", "xlsx", "xls"]
+        )
+    else:
+        archivo_cargado = st.camera_input("Toma la foto clara del ticket")
+
+    if archivo_cargado is not None:
+        if st.button("🔍 Analizar Ticket con IA", type="primary"):
+            ruta_temp = os.path.join(CARPETA_ENTRADAS, archivo_cargado.name)
+            with open(ruta_temp, "wb") as f:
+                f.write(archivo_cargado.getbuffer())
+
+            with st.spinner("Leyendo ticket, empatando con eleventa y actualizando Diccionario Maestro..."):
+                filas_ok, pendientes, prov, aprendidos = analizar_archivo_subido(ruta_temp)
+                st.session_state["filas_ok"] = filas_ok
+                st.session_state["pendientes"] = pendientes
+                st.session_state["prov"] = prov
+                st.session_state["aprendidos"] = aprendidos
+                st.session_state["ruta_temp"] = ruta_temp
+                st.session_state["nombre_arch"] = archivo_cargado.name
+
+    if "filas_ok" in st.session_state:
+        st.divider()
+        st.success(f"Proveedor detectado: **{st.session_state['prov']}**")
+
+        if st.session_state.get("aprendidos"):
+            st.info("🧠 **Auto-aprendizaje:** La IA encontró y guardó automáticamente estos productos nuevos en tu Diccionario Maestro:\n\n" + "\n".join(f"- {a}" for a in st.session_state["aprendidos"]))
+
+        filas_ok = st.session_state["filas_ok"]
+        pendientes = st.session_state["pendientes"]
+
+        if filas_ok:
+            st.markdown("### ✅ Productos listos para sumar en eleventa")
+            df_preview = pd.DataFrame(filas_ok)
+            df_preview["Costo_Total_Temp"] = df_preview["Precio Costo"] * df_preview["Existencia"]
+            df_agrupado = df_preview.groupby(["Codigo", "Descripcion"], as_index=False).agg({
+                "Existencia": "sum",
+                "Costo_Total_Temp": "sum"
+            })
+            df_agrupado["Precio Costo"] = (df_agrupado["Costo_Total_Temp"] / df_agrupado["Existencia"]).round(2)
+            df_agrupado = df_agrupado[["Codigo", "Descripcion", "Precio Costo", "Existencia"]]
+
+            df_editado = st.data_editor(df_agrupado, use_container_width=True, num_rows="dynamic")
+
+            if st.button("🚀 Confirmar y Mandar a Eleventa", type="primary"):
+                ts = time.strftime("%Y%m%d_%H%M%S")
+                base_n = os.path.splitext(st.session_state["nombre_arch"])[0]
+                ruta_out = os.path.join(CARPETA_SALIDA, f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx")
+                df_editado.to_excel(ruta_out, index=False)
+
+                registrar_historial_compras(df_editado, st.session_state["prov"], empleado)
+
+                if os.path.exists(st.session_state["ruta_temp"]):
+                    shutil.move(st.session_state["ruta_temp"], os.path.join(CARPETA_PROCESADOS, st.session_state["nombre_arch"]))
+
+                st.balloons()
+                st.success("¡Enviado! El archivo quedó listo para eleventa y guardado en el historial de demanda.")
+                del st.session_state["filas_ok"]
+
+        if pendientes:
+            st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
+            df_pend = pd.DataFrame(pendientes)
+            df_pend["Codigo_Eleventa"] = ""
+            df_pend["Piezas_Por_Paquete"] = 1
+            df_pend_edit = st.data_editor(df_pend, use_container_width=True)
+
+            if st.button("💾 Guardar Pendientes en Diccionario y Re-procesar"):
+                guardados = 0
+                for _, r in df_pend_edit.iterrows():
+                    cod_nuevo = str(r.get("Codigo_Eleventa", "")).strip()
+                    if cod_nuevo:
+                        guardar_en_diccionario(
+                            str(r["Proveedor"]), str(r["ID"]), str(r["Texto_Original"]),
+                            cod_nuevo, str(r["Texto_Original"]), int(r.get("Piezas_Por_Paquete", 1) or 1)
+                        )
+                        guardados += 1
+                if guardados > 0:
+                    filas_ok2, pendientes2, prov2, aprendidos2 = analizar_archivo_subido(st.session_state["ruta_temp"])
+                    st.session_state["filas_ok"] = filas_ok2
+                    st.session_state["pendientes"] = pendientes2
+                    st.rerun()
+
+with tab2:
+    st.subheader("Agregar producto manualmente al Diccionario Maestro")
+    with st.form("form_alta_diccionario"):
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            prov_new = st.text_input("Proveedor (ej. BIMBO, MARINELA, SABRITAS, COCA)", value="BIMBO")
+            id_new = st.text_input("Clave/ID en el ticket del proveedor")
+        with c2:
+            ref_new = st.text_input("Descripción en el ticket")
+            cod_new = st.text_input("Código de Barras en eleventa")
+        with c3:
+            prod_new = st.text_input("Nombre del producto en eleventa")
+            pzs_new = st.number_input("Piezas individuales por paquete/caja", min_value=1, value=1)
+
+        if st.form_submit_button("💾 Guardar en Diccionario Maestro"):
+            if id_new and cod_new and prod_new:
+                guardar_en_diccionario(prov_new, id_new, ref_new, cod_new, prod_new, pzs_new)
+                st.success(f"Guardado: {prod_new} ({pzs_new} pzs/paq).")
+            else:
+                st.error("Llena al menos la Clave en ticket, Código en eleventa y Nombre del producto.")
+
+    st.divider()
+    df_dic_view, _ = cargar_diccionarios()
+    filtro = st.text_input("Buscar por producto, código o proveedor:")
+    if filtro:
+        mask = df_dic_view.apply(lambda r: filtro.lower() in str(r.values).lower(), axis=1)
+        st.dataframe(df_dic_view[mask], use_container_width=True)
+    else:
+        st.dataframe(df_dic_view, use_container_width=True)
+
+with tab3:
+    st.subheader("📈 Historial de Compras y Proyección de Demanda")
+    if os.path.exists(ARCHIVO_HISTORIAL):
+        df_hist = pd.read_excel(ARCHIVO_HISTORIAL, dtype={"Codigo": str})
+        df_hist["Fecha_dt"] = pd.to_datetime(df_hist["Fecha"], errors="coerce")
+        df_hist["Inversion_$"] = df_hist["Precio Costo"] * df_hist["Existencia"]
+
+        resumen = df_hist.groupby(["Codigo", "Descripcion"], as_index=False).agg(
+            Veces_Pedido=("Fecha_dt", "count"),
+            Total_Piezas_Compradas=("Existencia", "sum"),
+            Promedio_Piezas_Por_Pedido=("Existencia", "mean"),
+            Ultimo_Costo=("Precio Costo", "last"),
+            Inversion_Total=("Inversion_$", "sum"),
+            Ultima_Compra=("Fecha_dt", "max")
+        )
+        resumen["Promedio_Piezas_Por_Pedido"] = resumen["Promedio_Piezas_Por_Pedido"].round(1)
+        resumen["Inversion_Total"] = resumen["Inversion_Total"].round(2)
+        resumen = resumen.sort_values(by="Inversion_Total", ascending=False)
+        st.dataframe(resumen, use_container_width=True)
+    else:
+        st.info("Aún no hay entradas registradas. Sube y confirma tu primer ticket para activar la proyección de demanda.")
+
+with tab4:
+    st.subheader("⚠️ Alertas de Subida de Costos y Cola de Eleventa")
+    archivos_salida = os.listdir(CARPETA_SALIDA)
+    alertas = [f for f in archivos_salida if f.startswith("ALERTA_SUBIDA_COSTO_")]
+    cola = [f for f in archivos_salida if f.startswith("IMPORTAR_ELEVENTA_")]
+
+    st.metric("Pedidos en cola esperando inyección a eleventa", len(cola))
+    if alertas:
+        for al in sorted(alertas, reverse=True):
+            st.markdown(f"**Reporte:** `{al}`")
+            st.dataframe(pd.read_excel(os.path.join(CARPETA_SALIDA, al)), use_container_width=True)
+    else:
+        st.success("Sin alertas de subida de precios pendientes.")

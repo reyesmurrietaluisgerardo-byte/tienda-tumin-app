@@ -1,0 +1,6 @@
+streamlit
+google-genai
+pillow
+pandas
+openpyxl
+pdfplumber
