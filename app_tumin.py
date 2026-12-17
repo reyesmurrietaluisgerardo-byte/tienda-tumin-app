@@ -29,6 +29,7 @@ ARCHIVO_DICCIONARIO = os.path.join(BASE_DIR, "diccionario_maestro_Tumin_v3.xlsx"
 ARCHIVO_INVENTARIO_ACTUAL = r"C:\Tumin_Temp\inventario_actual_eleventa.xlsx"
 ARCHIVO_API_KEY     = os.path.join(BASE_DIR, "gemini_api_key.txt")
 ARCHIVO_HISTORIAL   = os.path.join(BASE_DIR, "historial_entradas_tumin.xlsx")
+ARCHIVO_INVENTARIO_ACTUAL = os.path.join(BASE_DIR, "inventario_actual_eleventa.xlsx")
 
 for c in [CARPETA_ENTRADAS, CARPETA_PROCESADOS, CARPETA_SALIDA, CARPETA_IMPORTADOS]:
     os.makedirs(c, exist_ok=True)
@@ -87,7 +88,7 @@ def cargar_catalogo_eleventa():
     col_desc = "Descripción" if "Descripción" in df_inv.columns else ("Descripcion" if "Descripcion" in df_inv.columns else None)
     if not col_cod or not col_desc:
         return []
-    sub = df_inv[[col_cod, col_desc]].dropna().head(400)
+    sub = df_inv[[col_cod, col_desc]].dropna()
     return [{"Codigo_Eleventa": r[col_cod].strip(), "Producto_Eleventa": r[col_desc].strip()} for _, r in sub.iterrows()]
 
 
@@ -463,6 +464,21 @@ def analizar_archivo_subido(ruta_archivo):
                 diccionario, combos_mixtos = cargar_diccionarios()
                 aprendidos.append(f"{item['Proveedor']}: {item['Texto_Original']} -> {reg_m['Producto_Eleventa']} ({reg_m['Codigo_Eleventa']})")
                 match = match_otro_prov.iloc[[0]]
+            else:
+                catalogo_el = cargar_catalogo_eleventa()
+                for prod in catalogo_el:
+                    if normalizar_codigo(prod["Codigo_Eleventa"]) == id_norm:
+                        guardar_en_diccionario(
+                            item["Proveedor"], id_norm, item["Texto_Original"],
+                            prod["Codigo_Eleventa"], prod["Producto_Eleventa"], 1
+                        )
+                        diccionario, combos_mixtos = cargar_diccionarios()
+                        aprendidos.append(f"{item['Proveedor']}: {item['Texto_Original']} -> {prod['Producto_Eleventa']} ({prod['Codigo_Eleventa']})")
+                        match = diccionario[
+                            (diccionario["Proveedor"] == item["Proveedor"]) &
+                            (diccionario["Identificador_Ticket"].apply(normalizar_codigo) == id_norm)
+                        ]
+                        break    
 
         if match.empty and item["Proveedor"] == "COCA" and (len(item["ID"]) >= 7 or "=" in item["Texto_Original"]):
             componentes = interpretar_combo_dinamico(
