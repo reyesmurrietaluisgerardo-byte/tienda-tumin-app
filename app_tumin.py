@@ -26,6 +26,7 @@ CARPETA_PROCESADOS = os.path.join(BASE_DIR, "2_Procesados_Historial")
 CARPETA_SALIDA     = os.path.join(BASE_DIR, "3_Listos_Para_Eleventa")
 CARPETA_IMPORTADOS = os.path.join(BASE_DIR, "4_Importados_Eleventa_OK")
 ARCHIVO_DICCIONARIO = os.path.join(BASE_DIR, "diccionario_maestro_Tumin_v3.xlsx")
+ARCHIVO_INVENTARIO_ACTUAL = r"C:\Tumin_Temp\inventario_actual_eleventa.xlsx"
 ARCHIVO_API_KEY     = os.path.join(BASE_DIR, "gemini_api_key.txt")
 ARCHIVO_HISTORIAL   = os.path.join(BASE_DIR, "historial_entradas_tumin.xlsx")
 
