@@ -62,6 +62,14 @@ def cargar_diccionarios():
     df_combos["Piezas_Componente"] = pd.to_numeric(df_combos["Piezas_Componente"], errors="coerce").fillna(1).astype(int)
     df_combos["Proporcion_Costo"] = pd.to_numeric(df_combos["Proporcion_Costo"], errors="coerce").fillna(1.0).astype(float)
     return df_main, df_combos
+    
+def normalizar_codigo(codigo):
+    """Quita ceros a la izquierda en códigos de barras (ej. UPC-14 '0750...' -> EAN-13 '750...')."""
+    c = str(codigo or "").strip().upper()
+    if c.isdigit() and len(c) == 14 and c.startswith("0"):
+        return c[1:]
+    return c
+
 
 def cargar_catalogo_eleventa():
     """Lee el catálogo exportado de eleventa para ayudar a la IA a empatar productos nuevos."""
@@ -258,7 +266,7 @@ def parsear_aurrera(ruta_pdf):
     for i, linea in enumerate(lineas):
         match_upc = re.search(r'\b(0\d{13}|\d{13})\b', linea)
         if match_upc:
-            upc = match_upc.group(1)
+            upc = normalizar_codigo(match_upc.group(1))
             bloque = " ".join(lineas[i:min(i+4, len(lineas))])
             match_mult = re.search(r'(\d+)\s*X\s*\$\s*([\d,]+\.\d{2})', bloque)
             if match_mult:
@@ -418,10 +426,28 @@ def analizar_archivo_subido(ruta_archivo):
                 })
             continue
 
+        id_norm = normalizar_codigo(item["ID"])
+        # 1) Busca coincidencia exacta o sin cero inicial en el Diccionario Maestro
         match = diccionario[
             (diccionario["Proveedor"] == item["Proveedor"]) &
-            (diccionario["Identificador_Ticket"] == item["ID"])
+            (diccionario["Identificador_Ticket"].apply(normalizar_codigo) == id_norm)
         ]
+
+        # 2) Si no está en el diccionario, busca el código en el Diccionario de OTRO proveedor
+        #    o en el catálogo de eleventa (si está disponible) y LO AUTO-APRENDE
+        if match.empty and id_norm.isdigit() and len(id_norm) >= 8:
+            match_otro_prov = diccionario[
+                diccionario["Codigo_Eleventa"].apply(normalizar_codigo) == id_norm
+            ]
+            if not match_otro_prov.empty:
+                reg_m = match_otro_prov.iloc[0]
+                guardar_en_diccionario(
+                    item["Proveedor"], id_norm, item["Texto_Original"],
+                    reg_m["Codigo_Eleventa"], reg_m["Producto_Eleventa"], int(reg_m["Piezas_Por_Paquete"])
+                )
+                diccionario, combos_mixtos = cargar_diccionarios()
+                aprendidos.append(f"{item['Proveedor']}: {item['Texto_Original']} -> {reg_m['Producto_Eleventa']} ({reg_m['Codigo_Eleventa']})")
+                match = match_otro_prov.iloc[[0]]
 
         if match.empty and item["Proveedor"] == "COCA" and (len(item["ID"]) >= 7 or "=" in item["Texto_Original"]):
             componentes = interpretar_combo_dinamico(
