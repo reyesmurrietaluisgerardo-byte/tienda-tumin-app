@@ -80,17 +80,31 @@ def normalizar_codigo(codigo):
 
 
 def cargar_catalogo_eleventa():
-    """Lee el catálogo exportado de eleventa para ayudar a la IA a empatar productos nuevos."""
-    if not os.path.exists(ARCHIVO_INVENTARIO_ACTUAL):
-        return []
-    df_inv = pd.read_excel(ARCHIVO_INVENTARIO_ACTUAL, dtype=str)
-    col_cod = "Código" if "Código" in df_inv.columns else ("Codigo" if "Codigo" in df_inv.columns else None)
-    col_desc = "Descripción" if "Descripción" in df_inv.columns else ("Descripcion" if "Descripcion" in df_inv.columns else None)
-    if not col_cod or not col_desc:
-        return []
-    sub = df_inv[[col_cod, col_desc]].dropna()
-    return [{"Codigo_Eleventa": r[col_cod].strip(), "Producto_Eleventa": r[col_desc].strip()} for _, r in sub.iterrows()]
+    """Lee el catálogo exportado de eleventa usando los encabezados reales (Código y Producto)."""
+    import glob
+    ruta_inv = ARCHIVO_INVENTARIO_ACTUAL
+    if not os.path.exists(ruta_inv):
+        encontrados = glob.glob(os.path.join(BASE_DIR, "*inventario*.xlsx")) + glob.glob("*inventario*.xlsx")
+        if encontrados:
+            ruta_inv = encontrados[0]
+        else:
+            return []
 
+    df_inv = pd.read_excel(ruta_inv, dtype=str)
+    # Limpia espacios invisibles en los nombres de las columnas
+    df_inv.columns = [str(c).strip() for c in df_inv.columns]
+
+    col_cod = next((c for c in ["Código", "Codigo"] if c in df_inv.columns), df_inv.columns[0])
+    col_desc = next((c for c in ["Producto", "Descripción", "Descripcion"] if c in df_inv.columns), df_inv.columns[1])
+
+    sub = df_inv[[col_cod, col_desc]].dropna()
+    return [
+        {
+            "Codigo_Eleventa": str(r[col_cod]).replace(".0", "").strip(),
+            "Producto_Eleventa": str(r[col_desc]).strip()
+        }
+        for _, r in sub.iterrows()
+    ]
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
     import glob
