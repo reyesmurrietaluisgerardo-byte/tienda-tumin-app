@@ -595,13 +595,29 @@ with tab1:
                 st.session_state["aprendidos"] = aprendidos
                 st.session_state["ruta_temp"] = ruta_temp
                 st.session_state["nombre_arch"] = archivo_cargado.name
+                # Limpia cualquier descarga anterior
+                st.session_state.pop("excel_listo_bytes", None)
+                st.session_state.pop("excel_listo_nombre", None)
+
+    # Si ya se confirmó un ticket, muestra el botón de descarga aunque la página se recargue
+    if "excel_listo_bytes" in st.session_state:
+        st.success("✅ ¡Enviado! El archivo quedó listo para eleventa y guardado en el historial de demanda.")
+        st.download_button(
+            label="📥 Descargar Excel listo para Eleventa",
+            data=st.session_state["excel_listo_bytes"],
+            file_name=st.session_state["excel_listo_nombre"],
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
 
     if "filas_ok" in st.session_state:
         st.divider()
         st.success(f"Proveedor detectado: **{st.session_state['prov']}**")
 
         if st.session_state.get("aprendidos"):
-            st.info("🧠 **Auto-aprendizaje:** La IA encontró y guardó automáticamente estos productos nuevos en tu Diccionario Maestro:\n\n" + "\n".join(f"- {a}" for a in st.session_state["aprendidos"]))
+            st.info(
+                "🧠 **Auto-aprendizaje:** La IA encontró y guardó automáticamente estos productos nuevos en tu Diccionario Maestro:\n\n"
+                + "\n".join(f"- {a}" for a in st.session_state["aprendidos"])
+            )
 
         filas_ok = st.session_state["filas_ok"]
         pendientes = st.session_state["pendientes"]
@@ -622,24 +638,25 @@ with tab1:
             if st.button("🚀 Confirmar y Mandar a Eleventa", type="primary"):
                 ts = time.strftime("%Y%m%d_%H%M%S")
                 base_n = os.path.splitext(st.session_state["nombre_arch"])[0]
-                ruta_out = os.path.join(CARPETA_SALIDA, f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx")
+                nombre_out = f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx"
+                ruta_out = os.path.join(CARPETA_SALIDA, nombre_out)
                 df_editado.to_excel(ruta_out, index=False)
 
                 registrar_historial_compras(df_editado, st.session_state["prov"], empleado)
 
                 if os.path.exists(st.session_state["ruta_temp"]):
-                    shutil.move(st.session_state["ruta_temp"], os.path.join(CARPETA_PROCESADOS, st.session_state["nombre_arch"]))
+                    shutil.move(
+                        st.session_state["ruta_temp"],
+                        os.path.join(CARPETA_PROCESADOS, st.session_state["nombre_arch"])
+                    )
+
+                with open(ruta_out, "rb") as f_excel:
+                    st.session_state["excel_listo_bytes"] = f_excel.read()
+                    st.session_state["excel_listo_nombre"] = nombre_out
 
                 st.balloons()
-                st.success("¡Enviado! El archivo quedó listo para eleventa y guardado en el historial de demanda.")
-                with open(ruta_out, "rb") as f_excel:
-                    st.download_button(
-                        label="📥 Descargar Excel listo para Eleventa",
-                        data=f_excel.read(),
-                        file_name=os.path.basename(ruta_out),
-                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                    )
                 del st.session_state["filas_ok"]
+                st.rerun()
 
         if pendientes:
             st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
@@ -649,21 +666,36 @@ with tab1:
             df_pend_edit = st.data_editor(df_pend, use_container_width=True)
 
             if st.button("💾 Guardar Pendientes en Diccionario y Re-procesar"):
-                guardados = 0
+                nuevas_filas = []
+                pendientes_restantes = []
                 for _, r in df_pend_edit.iterrows():
                     cod_nuevo = str(r.get("Codigo_Eleventa", "")).strip()
                     if cod_nuevo:
+                        pzas = int(r.get("Piezas_Por_Paquete", 1) or 1)
+                        cant = float(r.get("Cantidad", 1) or 1)
+                        costo_linea = float(r.get("Costo_Total_Linea", 0) or 0)
+                        existencia = cant * pzas
+                        costo_unit = round(costo_linea / existencia, 2) if existencia > 0 else 0.0
+
+                        # 1) Guarda en el Diccionario Maestro para siempre
                         guardar_en_diccionario(
                             str(r["Proveedor"]), str(r["ID"]), str(r["Texto_Original"]),
-                            cod_nuevo, str(r["Texto_Original"]), int(r.get("Piezas_Por_Paquete", 1) or 1)
+                            cod_nuevo, str(r["Texto_Original"]), pzas
                         )
-                        guardados += 1
-                if guardados > 0:
-                    filas_ok2, pendientes2, prov2, aprendidos2 = analizar_archivo_subido(st.session_state["ruta_temp"])
-                    st.session_state["filas_ok"] = filas_ok2
-                    st.session_state["pendientes"] = pendientes2
-                    st.rerun()
+                        # 2) Suma EN EL MOMENTO a la tabla verde de listos para eleventa
+                        nuevas_filas.append({
+                            "Codigo": cod_nuevo,
+                            "Descripcion": str(r["Texto_Original"]),
+                            "Precio Costo": costo_unit,
+                            "Existencia": existencia
+                        })
+                    else:
+                        pendientes_restantes.append(r.to_dict())
 
+                if nuevas_filas:
+                    st.session_state["filas_ok"].extend(nuevas_filas)
+                st.session_state["pendientes"] = pendientes_restantes
+                st.rerun()
 with tab2:
     st.subheader("Agregar producto manualmente al Diccionario Maestro")
     with st.form("form_alta_diccionario"):
