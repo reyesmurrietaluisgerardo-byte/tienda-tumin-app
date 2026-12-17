@@ -632,6 +632,13 @@ with tab1:
 
                 st.balloons()
                 st.success("¡Enviado! El archivo quedó listo para eleventa y guardado en el historial de demanda.")
+                with open(ruta_out, "rb") as f_excel:
+                    st.download_button(
+                        label="📥 Descargar Excel listo para Eleventa",
+                        data=f_excel.read(),
+                        file_name=os.path.basename(ruta_out),
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    )
                 del st.session_state["filas_ok"]
 
         if pendientes:
