@@ -40,18 +40,28 @@ st.set_page_config(page_title="Tienda Tumin IA - Inventario", page_icon="🛒", 
 # 2. DICCIONARIO, CATÁLOGO ELEVENTA E HISTORIAL
 # ==============================================================================
 def cargar_diccionarios():
-    df_main = pd.read_excel(ARCHIVO_DICCIONARIO, sheet_name="Diccionario_Maestro", dtype=str)
+    import glob
+    ruta_dic = ARCHIVO_DICCIONARIO
+    if not os.path.exists(ruta_dic):
+        # Si no está en la ruta exacta, busca cualquier diccionario en la carpeta de la app
+        archivos_encontrados = glob.glob(os.path.join(BASE_DIR, "*diccionario*.xlsx")) + glob.glob("*diccionario*.xlsx")
+        if archivos_encontrados:
+            ruta_dic = archivos_encontrados[0]
+        else:
+            st.error(f"No se encontró el archivo. Archivos visibles en el servidor: {os.listdir(BASE_DIR)}")
+            st.stop()
+
+    df_main = pd.read_excel(ruta_dic, sheet_name="Diccionario_Maestro", dtype=str)
     df_main["Piezas_Por_Paquete"] = pd.to_numeric(df_main["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
     df_main["Identificador_Ticket"] = df_main["Identificador_Ticket"].fillna("").str.strip().str.upper()
     df_main["Proveedor"] = df_main["Proveedor"].fillna("").str.strip().str.upper()
     df_main["Ignorar"] = df_main["Ignorar"].fillna("NO").str.strip().str.upper()
 
-    df_combos = pd.read_excel(ARCHIVO_DICCIONARIO, sheet_name="Reglas_Combos_Mixtos", skiprows=2, dtype=str)
+    df_combos = pd.read_excel(ruta_dic, sheet_name="Reglas_Combos_Mixtos", skiprows=2, dtype=str)
     df_combos["ID_Combo_Juntos"] = df_combos["ID_Combo_Juntos"].fillna("").str.strip()
     df_combos["Piezas_Componente"] = pd.to_numeric(df_combos["Piezas_Componente"], errors="coerce").fillna(1).astype(int)
     df_combos["Proporcion_Costo"] = pd.to_numeric(df_combos["Proporcion_Costo"], errors="coerce").fillna(1.0).astype(float)
     return df_main, df_combos
-
 
 def cargar_catalogo_eleventa():
     """Lee el catálogo exportado de eleventa para ayudar a la IA a empatar productos nuevos."""
