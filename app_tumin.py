@@ -35,7 +35,14 @@ for c in [CARPETA_ENTRADAS, CARPETA_PROCESADOS, CARPETA_SALIDA, CARPETA_IMPORTAD
 
 st.set_page_config(page_title="Tienda Tumin IA - Inventario", page_icon="🛒", layout="wide")
 
-
+def obtener_ruta_diccionario():
+    import glob
+    if os.path.exists(ARCHIVO_DICCIONARIO):
+        return ARCHIVO_DICCIONARIO
+    archivos_encontrados = glob.glob(os.path.join(BASE_DIR, "*diccionario*.xlsx")) + glob.glob("*diccionario*.xlsx")
+    if archivos_encontrados:
+        return archivos_encontrados[0]
+    return ARCHIVO_DICCIONARIO
 # ==============================================================================
 # 2. DICCIONARIO, CATÁLOGO ELEVENTA E HISTORIAL
 # ==============================================================================
@@ -85,6 +92,7 @@ def cargar_catalogo_eleventa():
 
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
+    import glob
     df_actual, _ = cargar_diccionarios()
     existe = df_actual[
         (df_actual["Proveedor"] == proveedor.strip().upper()) &
@@ -93,7 +101,14 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
     if not existe.empty:
         return False
 
-    wb = openpyxl.load_workbook(ARCHIVO_DICCIONARIO)
+    # Busca la ruta real del diccionario en la nube o en local
+    ruta_dic = ARCHIVO_DICCIONARIO
+    if not os.path.exists(ruta_dic):
+        encontrados = glob.glob(os.path.join(BASE_DIR, "*diccionario*.xlsx")) + glob.glob("*diccionario*.xlsx")
+        if encontrados:
+            ruta_dic = encontrados[0]
+
+    wb = openpyxl.load_workbook(ruta_dic)
     ws = wb["Diccionario_Maestro"]
     ws.append([
         proveedor.strip().upper(),
@@ -104,7 +119,7 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
         int(piezas_paq),
         "NO"
     ])
-    wb.save(ARCHIVO_DICCIONARIO)
+    wb.save(ruta_dic)
     return True
 
 
