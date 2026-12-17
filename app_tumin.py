@@ -15,15 +15,19 @@ from google.genai import types
 # ==============================================================================
 # 1. CONFIGURACIÓN DE RUTAS DE TIENDA TUMIN
 # ==============================================================================
-BASE_DIR                  = r"G:\My Drive\Tienda_Tumin_Inventario"
-CARPETA_ENTRADAS          = os.path.join(BASE_DIR, "1_Entradas_Nuevas")
-CARPETA_PROCESADOS        = os.path.join(BASE_DIR, "2_Procesados_Historial")
-CARPETA_SALIDA            = os.path.join(BASE_DIR, "3_Listos_Para_Eleventa")
-CARPETA_IMPORTADOS        = os.path.join(BASE_DIR, "4_Importados_Eleventa_OK")
-ARCHIVO_DICCIONARIO       = os.path.join(BASE_DIR, "diccionario_maestro_Tumin_v3.xlsx")
-ARCHIVO_API_KEY           = os.path.join(BASE_DIR, "gemini_api_key.txt")
-ARCHIVO_HISTORIAL         = os.path.join(BASE_DIR, "historial_entradas_tumin.xlsx")
-ARCHIVO_INVENTARIO_ACTUAL = r"C:\Tumin_Temp\inventario_actual_eleventa.xlsx"
+# Si existe G:\My Drive (en tu PC) lo usa; si está en la nube usa la carpeta actual
+if os.path.exists(r"G:\My Drive\Tienda_Tumin_Inventario"):
+    BASE_DIR = r"G:\My Drive\Tienda_Tumin_Inventario"
+else:
+    BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+CARPETA_ENTRADAS   = os.path.join(BASE_DIR, "1_Entradas_Nuevas")
+CARPETA_PROCESADOS = os.path.join(BASE_DIR, "2_Procesados_Historial")
+CARPETA_SALIDA     = os.path.join(BASE_DIR, "3_Listos_Para_Eleventa")
+CARPETA_IMPORTADOS = os.path.join(BASE_DIR, "4_Importados_Eleventa_OK")
+ARCHIVO_DICCIONARIO = os.path.join(BASE_DIR, "diccionario_maestro_Tumin_v3.xlsx")
+ARCHIVO_API_KEY     = os.path.join(BASE_DIR, "gemini_api_key.txt")
+ARCHIVO_HISTORIAL   = os.path.join(BASE_DIR, "historial_entradas_tumin.xlsx")
 
 for c in [CARPETA_ENTRADAS, CARPETA_PROCESADOS, CARPETA_SALIDA, CARPETA_IMPORTADOS]:
     os.makedirs(c, exist_ok=True)
@@ -270,10 +274,12 @@ def parsear_aurrera(ruta_pdf):
                         })
     return items
 
-
 def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
-    with open(ARCHIVO_API_KEY, "r", encoding="utf-8") as f:
-        api_key = f.read().strip()
+    if "GEMINI_API_KEY" in st.secrets:
+        api_key = st.secrets["GEMINI_API_KEY"]
+    else:
+        with open(ARCHIVO_API_KEY, "r", encoding="utf-8") as f:
+            api_key = f.read().strip()
 
     client = genai.Client(api_key=api_key)
     img = Image.open(ruta_imagen)
