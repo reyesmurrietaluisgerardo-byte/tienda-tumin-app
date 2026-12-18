@@ -671,7 +671,50 @@ with tab1:
                 base_n = os.path.splitext(st.session_state["nombre_arch"])[0]
                 nombre_out = f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx"
                 ruta_out = os.path.join(CARPETA_SALIDA, nombre_out)
-                df_editado.to_excel(ruta_out, index=False)
+                MARGEN_VENTA = 1.30    # 30% sugerido si no trae Precio Venta
+                MARGEN_MAYOREO = 1.20  # 20% sugerido si no trae Precio Mayoreo
+
+                df_export = df_editado.copy()
+
+                if "Precio Venta" not in df_export.columns:
+                    df_export["Precio Venta"] = (df_export["Precio Costo"] * MARGEN_VENTA).round(2)
+                if "Precio Mayoreo" not in df_export.columns:
+                    df_export["Precio Mayoreo"] = (df_export["Precio Costo"] * MARGEN_MAYOREO).round(2)
+                if "Departamento" not in df_export.columns:
+                    df_export["Departamento"] = "Abarrotes"
+                if "Inv. Minimo" not in df_export.columns:
+                    df_export["Inv. Minimo"] = 3
+                if "Inv. Máximo" not in df_export.columns:
+                    df_export["Inv. Máximo"] = 10
+                if "Tipo de Venta" not in df_export.columns:
+                    df_export["Tipo de Venta"] = "UNIDAD"
+                if "Impuesto 1 (IVA)" not in df_export.columns:
+                    df_export["Impuesto 1 (IVA)"] = 0
+                if "Impuesto 2 (Otro)" not in df_export.columns:
+                    df_export["Impuesto 2 (Otro)"] = 0
+                if "Clave Producto / Servicio (CFDI 3.3)" not in df_export.columns:
+                    df_export["Clave Producto / Servicio (CFDI 3.3)"] = ""
+                if "Unidad de Medida (CFDI 3.3)" not in df_export.columns:
+                    df_export["Unidad de Medida (CFDI 3.3)"] = ""
+
+                columnas_eleventa = [
+                    "Codigo",
+                    "Descripcion",
+                    "Precio Costo",
+                    "Precio Venta",
+                    "Precio Mayoreo",
+                    "Departamento",
+                    "Existencia",
+                    "Inv. Minimo",
+                    "Inv. Máximo",
+                    "Tipo de Venta",
+                    "Impuesto 1 (IVA)",
+                    "Impuesto 2 (Otro)",
+                    "Clave Producto / Servicio (CFDI 3.3)",
+                    "Unidad de Medida (CFDI 3.3)",
+                ]
+                df_export = df_export[columnas_eleventa]
+                df_export.to_excel(ruta_out, index=False, sheet_name="prueba_excel")
                 ok_drive, resp_drive = subir_a_google_drive(ruta_out, nombre_out)
                 st.session_state["drive_ok"] = ok_drive
                 st.session_state["drive_msg"] = resp_drive
