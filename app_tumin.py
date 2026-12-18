@@ -118,15 +118,20 @@ def subir_a_google_drive(ruta_local, nombre_archivo):
         resp = requests.post(
             webhook_url,
             json={"filename": nombre_archivo, "content_base64": b64},
+            headers={"Content-Type": "application/json"},
+            allow_redirects=True,
             timeout=30
         )
-        data = resp.json()
+        try:
+            data = resp.json()
+        except Exception:
+            return False, f"HTTP {resp.status_code} - Respuesta no JSON: {resp.text[:300]}"
+
         if data.get("status") == "ok":
             return True, data.get("id")
-        return False, data.get("message", resp.text)
+        return False, data.get("message", resp.text[:300])
     except Exception as e:
         return False, str(e)
-
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
     import glob
