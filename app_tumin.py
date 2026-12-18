@@ -632,6 +632,10 @@ with tab1:
     # Si ya se confirmó un ticket, muestra el botón de descarga aunque la página se recargue
     if "excel_listo_bytes" in st.session_state:
         st.success("✅ ¡Enviado! El archivo quedó listo para eleventa y guardado en el historial de demanda.")
+        if st.session_state.get("drive_ok") is True:
+            st.info(f"☁️ **Subido automáticamente a Google Drive** (ID: `{st.session_state.get('drive_msg')}`)")
+        elif st.session_state.get("drive_ok") is False:
+            st.error(f"❌ **Error al subir a Google Drive:** `{st.session_state.get('drive_msg')}`")    
         st.download_button(
             label="📥 Descargar Excel listo para Eleventa",
             data=st.session_state["excel_listo_bytes"],
@@ -672,11 +676,8 @@ with tab1:
                 ruta_out = os.path.join(CARPETA_SALIDA, nombre_out)
                 df_editado.to_excel(ruta_out, index=False)
                 ok_drive, resp_drive = subir_a_google_drive(ruta_out, nombre_out)
-                if ok_drive:
-                    st.toast("☁️ Subido automáticamente a Google Drive (3_Listos_Para_Eleventa).")
-                else:
-                    st.error(f"Error al subir a Drive: {resp_drive}")
-
+                st.session_state["drive_ok"] = ok_drive
+                st.session_state["drive_msg"] = resp_drive
 
                 
 
