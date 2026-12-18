@@ -105,6 +105,36 @@ def cargar_catalogo_eleventa():
         }
         for _, r in sub.iterrows()
     ]
+def subir_a_google_drive(ruta_local, nombre_archivo):
+    """Sube el Excel listo para Eleventa directamente a la carpeta de Google Drive."""
+    try:
+        from google.oauth2 import service_account
+        from googleapiclient.discovery import build
+        from googleapiclient.http import MediaFileUpload
+
+        info = json.loads(st.secrets["gdrive_service_account"])
+        creds = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/drive.file"]
+        )
+        service = build("drive", "v3", credentials=creds)
+
+        metadata = {
+            "name": nombre_archivo,
+            "parents": [st.secrets["gdrive_folder_id"]]
+        }
+        media = MediaFileUpload(
+            ruta_local,
+            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            resumable=True
+        )
+        archivo = service.files().create(
+            body=metadata, media_body=media, fields="id"
+        ).execute()
+        return True, archivo.get("id")
+    except Exception as e:
+        return False, str(e)
+
+
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
     import glob
@@ -641,6 +671,14 @@ with tab1:
                 nombre_out = f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx"
                 ruta_out = os.path.join(CARPETA_SALIDA, nombre_out)
                 df_editado.to_excel(ruta_out, index=False)
+                ok_drive, resp_drive = subir_a_google_drive(ruta_out, nombre_out)
+                if ok_drive:
+                    st.toast("☁️ Subido automáticamente a Google Drive (3_Listos_Para_Eleventa).")
+                else:
+                    st.error(f"Error al subir a Drive: {resp_drive}")
+
+
+                
 
                 registrar_historial_compras(df_editado, st.session_state["prov"], empleado)
 
