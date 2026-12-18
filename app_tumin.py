@@ -106,34 +106,26 @@ def cargar_catalogo_eleventa():
         for _, r in sub.iterrows()
     ]
 def subir_a_google_drive(ruta_local, nombre_archivo):
-    """Sube el Excel listo para Eleventa directamente a la carpeta de Google Drive."""
+    """Sube el Excel listo para Eleventa a tu Google Drive usando tu Webhook de Apps Script."""
     try:
-        from google.oauth2 import service_account
-        from googleapiclient.discovery import build
-        from googleapiclient.http import MediaFileUpload
+        import base64
+        import requests
 
-        info = json.loads(st.secrets["gdrive_service_account"])
-        creds = service_account.Credentials.from_service_account_info(
-            info, scopes=["https://www.googleapis.com/auth/drive.file"]
-        )
-        service = build("drive", "v3", credentials=creds)
+        webhook_url = st.secrets["gdrive_webhook_url"]
+        with open(ruta_local, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("utf-8")
 
-        metadata = {
-            "name": nombre_archivo,
-            "parents": [st.secrets["gdrive_folder_id"]]
-        }
-        media = MediaFileUpload(
-            ruta_local,
-            mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            resumable=True
+        resp = requests.post(
+            webhook_url,
+            json={"filename": nombre_archivo, "content_base64": b64},
+            timeout=30
         )
-        archivo = service.files().create(
-            body=metadata, media_body=media, fields="id"
-        ).execute()
-        return True, archivo.get("id")
+        data = resp.json()
+        if data.get("status") == "ok":
+            return True, data.get("id")
+        return False, data.get("message", resp.text)
     except Exception as e:
         return False, str(e)
-
 
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
