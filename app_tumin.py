@@ -5,6 +5,7 @@ import time
 import shutil
 import socket
 import pandas as pd
+import unicodedata
 import openpyxl
 import pdfplumber
 import streamlit as st
@@ -313,41 +314,69 @@ def parsear_coca(ruta_pdf):
     return items
 
 
+
+
+def limpiar_texto_sin_acentos(texto):
+    texto_norm = unicodedata.normalize("NFKD", str(texto))
+    return texto_norm.encode("ASCII", "ignore").decode("ASCII").strip()
+
 def parsear_aurrera(ruta_pdf):
     items = []
     texto_completo = ""
     with pdfplumber.open(ruta_pdf) as pdf:
         for page in pdf.pages:
             texto_completo += (page.extract_text() or "") + "\n"
+
     lineas = texto_completo.split("\n")
     for i, linea in enumerate(lineas):
         match_upc = re.search(r'\b(0\d{13}|\d{13})\b', linea)
-        if match_upc:
-            upc = normalizar_codigo(match_upc.group(1))
-            bloque = " ".join(lineas[i:min(i+4, len(lineas))])
-            match_mult = re.search(r'(\d+)\s*X\s*\$\s*([\d,]+\.\d{2})', bloque)
-            if match_mult:
-                cantidad = int(match_mult.group(1))
-                costo_unit = float(match_mult.group(2).replace(",", ""))
-                items.append({
-                    "Proveedor": "AURRERA",
-                    "ID": upc,
-                    "Texto_Original": linea.strip(),
-                    "Cantidad": cantidad,
-                    "Costo_Total_Linea": cantidad * costo_unit
-                })
-            else:
-                match_precio = re.findall(r'\$\s*([\d,]+\.\d{2})', bloque)
-                if match_precio:
-                    costo = float(match_precio[-1].replace(",", ""))
-                    if "DOMICILI" not in bloque.upper() and costo > 0.05:
-                        items.append({
-                            "Proveedor": "AURRERA",
-                            "ID": upc,
-                            "Texto_Original": linea.strip(),
-                            "Cantidad": 1,
-                            "Costo_Total_Linea": costo
-                        })
+        if not match_upc:
+            continue
+
+        upc = match_upc.group(1)
+        # Revisa las líneas siguientes hasta el próximo código de barras
+        bloque_lineas = [linea]
+        for j in range(i + 1, min(i + 7, len(lineas))):
+            if re.search(r'\b(0\d{13}|\d{13})\b', lineas[j]):
+                break
+            bloque_lineas.append(lineas[j])
+        bloque = " ".join(bloque_lineas)
+
+        # Ignora envíos / servicio a domicilio aunque traigan cantidad o precio
+        if "DOMICILI" in bloque.upper():
+            continue
+
+        # Detecta cualquier descuento negativo en ese producto (ej. "-$35.00" o "$-35.00")
+        descuentos = re.findall(r'-\s*\$\s*([\d,]+\.\d{2})|\$\s*-\s*([\d,]+\.\d{2})', bloque)
+        total_descuento = sum(float((a or b).replace(",", "")) for a, b in descuentos)
+
+        # Limpia acentos y ñ de la descripción
+        texto_limpio = limpiar_texto_sin_acentos(linea.strip())
+
+        match_mult = re.search(r'(\d+)\s*X\s*\$\s*([\d,]+\.\d{2})', bloque)
+        if match_mult:
+            cantidad = int(match_mult.group(1))
+            costo_unit = float(match_mult.group(2).replace(",", ""))
+            costo_total = round(max((cantidad * costo_unit) - total_descuento, 0.0), 2)
+            items.append({
+                "Proveedor": "AURRERA",
+                "ID": upc,
+                "Texto_Original": texto_limpio,
+                "Cantidad": cantidad,
+                "Costo_Total_Linea": costo_total
+            })
+        else:
+            match_precio = re.findall(r'\$\s*([\d,]+\.\d{2})', bloque)
+            if match_precio:
+                costo = round(max(float(match_precio[-1].replace(",", "")) - total_descuento, 0.0), 2)
+                if costo > 0.05:
+                    items.append({
+                        "Proveedor": "AURRERA",
+                        "ID": upc,
+                        "Texto_Original": texto_limpio,
+                        "Cantidad": 1,
+                        "Costo_Total_Linea": costo
+                    })
     return items
 
 def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
