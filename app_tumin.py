@@ -726,10 +726,8 @@ with tab1:
                 df_export["Precio Mayoreo"] = 0
                 if "Departamento" not in df_export.columns:
                     df_export["Departamento"] = "Abarrotes"
-                if "Inv. Minimo" not in df_export.columns:
-                    df_export["Inv. Minimo"] = 3
-                if "Inv. Máximo" not in df_export.columns:
-                    df_export["Inv. Máximo"] = 10
+                df_export["Inv. Minimo"] = 0
+                df_export["Inv. Máximo"] = 0
                 if "Tipo de Venta" not in df_export.columns:
                     df_export["Tipo de Venta"] = "UNIDAD"
                 if "Impuesto 1 (IVA)" not in df_export.columns:
