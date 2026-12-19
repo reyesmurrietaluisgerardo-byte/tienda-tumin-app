@@ -519,7 +519,20 @@ def analizar_archivo_subido(ruta_archivo):
                             (diccionario["Proveedor"] == item["Proveedor"]) &
                             (diccionario["Identificador_Ticket"].apply(normalizar_codigo) == id_norm)
                         ]
-                        break    
+                        break
+                # Si tampoco existe en eleventa, pero SÍ trae código de barras limpio, darlo de alta solo
+                if match.empty:
+                    nombre_limpio = item["Texto_Original"].strip()
+                    guardar_en_diccionario(
+                        item["Proveedor"], id_norm, nombre_limpio,
+                        id_norm, nombre_limpio, 1
+                    )
+                    diccionario, combos_mixtos = cargar_diccionarios()
+                    aprendidos.append(f"{item['Proveedor']} (NUEVO): {nombre_limpio} -> {id_norm}")
+                    match = diccionario[
+                        (diccionario["Proveedor"] == item["Proveedor"]) &
+                        (diccionario["Identificador_Ticket"].apply(normalizar_codigo) == id_norm)
+                    ]
 
         if match.empty and item["Proveedor"] == "COCA" and (len(item["ID"]) >= 7 or "=" in item["Texto_Original"]):
             componentes = interpretar_combo_dinamico(
