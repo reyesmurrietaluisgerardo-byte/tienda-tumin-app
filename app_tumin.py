@@ -718,14 +718,12 @@ with tab1:
                 nombre_out = f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx"
                 ruta_out = os.path.join(CARPETA_SALIDA, nombre_out)
                 MARGEN_VENTA = 1.30    # 30% sugerido si no trae Precio Venta
-                MARGEN_MAYOREO = 1.20  # 20% sugerido si no trae Precio Mayoreo
-
                 df_export = df_editado.copy()
 
                 if "Precio Venta" not in df_export.columns:
                     df_export["Precio Venta"] = (df_export["Precio Costo"] * MARGEN_VENTA).round(2)
-                if "Precio Mayoreo" not in df_export.columns:
-                    df_export["Precio Mayoreo"] = (df_export["Precio Costo"] * MARGEN_MAYOREO).round(2)
+                # Precio de mayoreo desactivado: siempre 0
+                df_export["Precio Mayoreo"] = 0
                 if "Departamento" not in df_export.columns:
                     df_export["Departamento"] = "Abarrotes"
                 if "Inv. Minimo" not in df_export.columns:
