@@ -350,8 +350,12 @@ def parsear_aurrera(ruta_pdf):
         descuentos = re.findall(r'-\s*\$\s*([\d,]+\.\d{2})|\$\s*-\s*([\d,]+\.\d{2})', bloque)
         total_descuento = sum(float((a or b).replace(",", "")) for a, b in descuentos)
 
-        # Limpia acentos y ñ de la descripción
-        texto_limpio = limpiar_texto_sin_acentos(linea.strip())
+        # Quita el código de barras inicial, cualquier precio al final y limpia acentos/ñ
+        desc_bruta = re.sub(r'^\s*\d{8,14}\s*', '', linea).strip()
+        desc_bruta = re.sub(r'\s*\$\s*[\d,]+\.\d{2}.*$', '', desc_bruta).strip()
+        if not desc_bruta and i + 1 < len(lineas):
+            desc_bruta = lineas[i + 1].strip()
+        texto_limpio = limpiar_texto_sin_acentos(desc_bruta)
 
         match_mult = re.search(r'(\d+)\s*X\s*\$\s*([\d,]+\.\d{2})', bloque)
         if match_mult:
