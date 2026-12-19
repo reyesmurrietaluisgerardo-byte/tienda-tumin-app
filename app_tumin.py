@@ -592,7 +592,8 @@ def analizar_archivo_subido(ruta_archivo):
                             "Precio Costo": comp["Precio Costo"],
                             "Existencia": comp["Existencia"]
                         })
-            continue
+            co
+            ntinue
 
         if match.empty or match.iloc[0]["Codigo_Eleventa"] == "PENDIENTE_ALTA":
             pendientes.append(item)
@@ -602,7 +603,8 @@ def analizar_archivo_subido(ruta_archivo):
         if reg["Ignorar"] == "SI":
             continue
 
-        piezas = item["Cantidad"] * reg["Piezas_Por_Paquete"]
+        pzas_paq = 1 if item["Proveedor"] == "AURRERA" else int(reg["Piezas_Por_Paquete"])
+        piezas = item["Cantidad"] * pzas_paq
         costo_unit = round(item["Costo_Total_Linea"] / piezas, 2) if piezas > 0 else 0.0
 
         filas_eleventa.append({
@@ -722,8 +724,10 @@ with tab1:
                 MARGEN_VENTA = 1.30    # 30% sugerido si no trae Precio Venta
                 df_export = df_editado.copy()
 
-                if "Precio Venta" not in df_export.columns:
-                    df_export["Precio Venta"] = (df_export["Precio Costo"] * MARGEN_VENTA).round(2)
+                # Redondeo al peso entero: 30% hasta $65 / 25% arriba de $65
+                df_export["Precio Venta"] = df_export["Precio Costo"].apply(
+                    lambda c: round(float(c) * (1.25 if float(c) > 65 else 1.30))
+                )
                 # Precio de mayoreo desactivado: siempre 0
                 df_export["Precio Mayoreo"] = 0
                 if "Departamento" not in df_export.columns:
