@@ -375,6 +375,10 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     2. Si NO está en el Diccionario Maestro, busca si existe en el CATÁLOGO DE ELEVENTA DE LA TIENDA:
        {json.dumps(catalogo_eleventa[:250], ensure_ascii=False)}
        Si encuentras el producto equivalente en el catálogo de eleventa, llena "codigo_eleventa_sugerido" con su código exacto, "nombre_eleventa_sugerido" con su nombre en eleventa, y "piezas_por_paquete" (ej. 1 si se vende por pieza/bolsa individual, o el número de piezas si viene en caja/tira). Si no existe en ninguno, pon "PENDIENTE_ALTA".
+    3. Reglas de limpieza y descuentos:
+- Si debajo de un producto aparece una línea de descuento o promoción (ej. "COMBINA 2X$145 -$35.00"), RESTA ese descuento al "costo_total_linea" de ese producto para que el costo sea el real pagado.
+- Ignora por completo líneas de envío, flete o servicio (ej. "E DOMICILI").
+- En "descripcion_ticket" NO uses acentos ni la letra ñ (ej. escribe "La Costena Pure" en vez de "La Costeña Puré").
 
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {{
