@@ -531,9 +531,11 @@ def analizar_archivo_subido(ruta_archivo):
             ]
             if not match_otro_prov.empty:
                 reg_m = match_otro_prov.iloc[0]
+                # En Aurrerá se compra por pieza suelta (factor 1); no copiar paquetes de Coca/Jorge/Claudio
+                pzas_auto = 1 if item["Proveedor"] == "AURRERA" else int(reg_m["Piezas_Por_Paquete"])
                 guardar_en_diccionario(
                     item["Proveedor"], id_norm, item["Texto_Original"],
-                    reg_m["Codigo_Eleventa"], reg_m["Producto_Eleventa"], int(reg_m["Piezas_Por_Paquete"])
+                    reg_m["Codigo_Eleventa"], reg_m["Producto_Eleventa"], pzas_auto
                 )
                 diccionario, combos_mixtos = cargar_diccionarios()
                 aprendidos.append(f"{item['Proveedor']}: {item['Texto_Original']} -> {reg_m['Producto_Eleventa']} ({reg_m['Codigo_Eleventa']})")
