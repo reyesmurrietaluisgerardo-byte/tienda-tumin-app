@@ -721,13 +721,38 @@ with tab1:
                 base_n = os.path.splitext(st.session_state["nombre_arch"])[0]
                 nombre_out = f"IMPORTAR_ELEVENTA_{ts}_{base_n}.xlsx"
                 ruta_out = os.path.join(CARPETA_SALIDA, nombre_out)
-                MARGEN_VENTA = 1.30    # 30% sugerido si no trae Precio Venta
                 df_export = df_editado.copy()
 
-                # Redondeo al peso entero: 30% hasta $65 / 25% arriba de $65
-                df_export["Precio Venta"] = df_export["Precio Costo"].apply(
-                    lambda c: round(float(c) * (1.25 if float(c) > 65 else 1.30))
-                )
+                # Leer precios actuales de eleventa (si existe el archivo)
+                mapa_precios = {}
+                if os.path.exists(ARCHIVO_INVENTARIO_ACTUAL):
+                    try:
+                        df_inv_tmp = pd.read_excel(ARCHIVO_INVENTARIO_ACTUAL, dtype=str)
+                        col_c = "Código" if "Código" in df_inv_tmp.columns else "Codigo"
+                        col_p = "P. Venta" if "P. Venta" in df_inv_tmp.columns else ("Precio Venta" if "Precio Venta" in df_inv_tmp.columns else None)
+                        if col_p:
+                            for _, rv in df_inv_tmp.iterrows():
+                                c_limpio = str(rv[col_c]).strip().lstrip("0")
+                                p_str = str(rv[col_p]).replace("$", "").replace(",", "").strip()
+                                try:
+                                    mapa_precios[c_limpio] = float(p_str)
+                                except ValueError:
+                                    pass
+                    except Exception:
+                        pass
+
+                def calcular_venta(row):
+                    cod = str(row["Codigo"]).strip().lstrip("0")
+                    costo = float(row["Precio Costo"])
+                    margen_obj = 1.25 if costo > 65 else 1.30
+                    sugerido = round(costo * margen_obj)
+                    actual = mapa_precios.get(cod, 0.0)
+                    # Respeta tu precio actual si deja al menos 20% (ej. Nutri $23 >= $22.80)
+                    if actual > 0 and actual >= costo * 1.20:
+                        return round(actual) if actual.is_integer() else actual
+                    return sugerido
+
+                df_export["Precio Venta"] = df_export.apply(calcular_venta, axis=1)
                 # Precio de mayoreo desactivado: siempre 0
                 df_export["Precio Mayoreo"] = 0
                 if "Departamento" not in df_export.columns:
