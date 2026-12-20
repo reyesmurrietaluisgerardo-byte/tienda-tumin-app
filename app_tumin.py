@@ -434,7 +434,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     """
 
     response = client.models.generate_content(
-        model="gemini-2.5-flash",
+        model="gemini-3.5-flash-lite",
         contents=[img, prompt],
         config=types.GenerateContentConfig(temperature=0.1)
     )
