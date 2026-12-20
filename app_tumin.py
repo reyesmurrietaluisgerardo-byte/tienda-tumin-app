@@ -851,7 +851,11 @@ with tab1:
         if pendientes:
             st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
             df_pend = pd.DataFrame(pendientes)
-            df_pend["Codigo_Eleventa"] = df_pend.get("Codigo_Sugerido", "").replace("PENDIENTE_ALTA", "")
+            df_pend["Codigo_Eleventa"] = (
+            df_pend["Codigo_Sugerido"].fillna("").astype(str).replace("PENDIENTE_ALTA", "")
+            if "Codigo_Sugerido" in df_pend.columns
+            else ""
+            )
             if "Piezas_Por_Paquete" not in df_pend.columns:
                 df_pend["Piezas_Por_Paquete"] = df_pend.get("Piezas_Sugeridas", 1)
             df_pend["Piezas_Por_Paquete"] = pd.to_numeric(df_pend["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
