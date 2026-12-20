@@ -386,9 +386,12 @@ def parsear_aurrera(ruta_pdf):
 def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     if "GEMINI_API_KEY" in st.secrets:
         api_key = st.secrets["GEMINI_API_KEY"]
-    else:
+    elif os.path.exists(ARCHIVO_API_KEY):
         with open(ARCHIVO_API_KEY, "r", encoding="utf-8") as f:
             api_key = f.read().strip()
+    else:
+        st.error("Falta configurar GEMINI_API_KEY en Streamlit Cloud (Settings → Secrets).")
+        st.stop()
 
     client = genai.Client(api_key=api_key)
     img = Image.open(ruta_imagen)
