@@ -400,16 +400,18 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         ["Proveedor", "Identificador_Ticket", "Referencia_Ticket", "Producto_Eleventa", "Codigo_Eleventa", "Piezas_Por_Paquete"]
     ].to_dict(orient="records")
     catalogo_eleventa = cargar_catalogo_eleventa()
+    st.info(f"Catálogo eleventa cargado para cruzar: {len(catalogo_eleventa)} productos")
 
+    
     prompt = f"""
     Eres el agente inteligente de inventario de Tienda Tumin (abarrotes en México).
     Analiza la foto de este ticket/nota de proveedor (Bimbo, Marinela, Sabritas, Lala, Coca-Cola, etc.).
 
     1. Revisa primero si el producto ya existe en el DICCIONARIO MAESTRO:
-       {json.dumps(catalogo_dic[:150], ensure_ascii=False)}
+       {json.dumps(catalogo_dic, ensure_ascii=False)}
 
     2. Si NO está en el Diccionario Maestro, busca si existe en el CATÁLOGO DE ELEVENTA DE LA TIENDA:
-       {json.dumps(catalogo_eleventa[:250], ensure_ascii=False)}
+       {json.dumps(catalogo_eleventa, ensure_ascii=False)}
        Si encuentras el producto equivalente en el catálogo de eleventa, llena "codigo_eleventa_sugerido" con su código exacto, "nombre_eleventa_sugerido" con su nombre en eleventa, y "piezas_por_paquete" (ej. 1 si se vende por pieza/bolsa individual, o el número de piezas si viene en caja/tira). Si no existe en ninguno, pon "PENDIENTE_ALTA".
     3. Reglas de limpieza y descuentos:
 - Si debajo de un producto aparece una línea de descuento o promoción (ej. "COMBINA 2X$145 -$35.00"), RESTA ese descuento al "costo_total_linea" de ese producto para que el costo sea el real pagado.
