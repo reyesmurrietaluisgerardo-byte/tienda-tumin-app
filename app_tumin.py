@@ -479,7 +479,9 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 "ID": id_tk,
                 "Texto_Original": desc_tk,
                 "Cantidad": int(cant) if cant.is_integer() else cant,
-                "Costo_Total_Linea": costo_tot
+                "Costo_Total_Linea": costo_tot,
+                "Codigo_Sugerido": cod_sug,
+                "Piezas_Por_Paquete": pzs_paq
             })
     return items, proveedor, aprendidos
 
@@ -613,7 +615,24 @@ def analizar_archivo_subido(ruta_archivo):
                         })
             co
             ntinue
-
+        # 3) Si no está en Diccionario, usa el cruce automático que ya encontró Gemini en el catálogo de eleventa
+        cod_sug = normalizar_codigo(item.get("Codigo_Sugerido", ""))
+        pzas_sug = int(item.get("Piezas_Por_Paquete", 1) or 1)
+        if match.empty and cod_sug and cod_sug != "PENDIENTE_ALTA":
+            catalogo_el = cargar_catalogo_eleventa()
+            for prod in catalogo_el:
+                if normalizar_codigo(prod["Codigo_Eleventa"]) == cod_sug:
+                    guardar_en_diccionario(
+                        item["Proveedor"], id_norm, item["Texto_Original"],
+                        prod["Codigo_Eleventa"], prod["Producto_Eleventa"], pzas_sug
+                    )
+                    diccionario, combos_mixtos = cargar_diccionarios()
+                    aprendidos.append(f"{item['Proveedor']} (IA): {item['Texto_Original']} -> {prod['Producto_Eleventa']} ({prod['Codigo_Eleventa']})")
+                    match = diccionario[
+                        (diccionario["Proveedor"] == item["Proveedor"]) &
+                        (diccionario["Identificador_Ticket"].apply(normalizar_codigo) == id_norm)
+                    ]
+                    break
         if match.empty or match.iloc[0]["Codigo_Eleventa"] == "PENDIENTE_ALTA":
             pendientes.append(item)
             continue
@@ -832,7 +851,7 @@ with tab1:
         if pendientes:
             st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
             df_pend = pd.DataFrame(pendientes)
-            df_pend["Codigo_Eleventa"] = ""
+            df_pend["Codigo_Eleventa"] = df_pend.get("Codigo_Sugerido", "").replace("PENDIENTE_ALTA", "")
             if "Piezas_Por_Paquete" not in df_pend.columns:
                 df_pend["Piezas_Por_Paquete"] = df_pend.get("Piezas_Sugeridas", 1)
             df_pend["Piezas_Por_Paquete"] = pd.to_numeric(df_pend["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
