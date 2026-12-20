@@ -399,46 +399,82 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     catalogo_dic = diccionario_df[
         ["Proveedor", "Identificador_Ticket", "Referencia_Ticket", "Producto_Eleventa", "Codigo_Eleventa", "Piezas_Por_Paquete"]
     ].to_dict(orient="records")
+    # 1) Formato compacto: "codigo|nombre" (ocupa ~70% menos tokens que JSON)
     catalogo_eleventa = cargar_catalogo_eleventa()
-    st.info(f"Catálogo eleventa cargado para cruzar: {len(catalogo_eleventa)} productos")
+    lista_dic_txt = "\n".join(
+        f"{r.get('Proveedor','')}|{r.get('Identificador_Ticket','')}|{r.get('Codigo_Eleventa','')}|{r.get('Producto_Eleventa','')}|{r.get('Piezas_Por_Paquete',1)}"
+        for r in catalogo_dic
+    )
+    lista_el_txt = "\n".join(
+        f"{p.get('Codigo_Eleventa','')}|{p.get('Producto_Eleventa','')}"
+        for p in catalogo_eleventa
+    )
 
-    
     prompt = f"""
     Eres el agente inteligente de inventario de Tienda Tumin (abarrotes en México).
-    Analiza la foto de este ticket/nota de proveedor (Bimbo, Marinela, Sabritas, Lala, Coca-Cola, etc.).
+    Analiza la foto de este ticket/factura de proveedor y extrae todos los productos.
 
-    1. Revisa primero si el producto ya existe en el DICCIONARIO MAESTRO:
-       {json.dumps(catalogo_dic, ensure_ascii=False)}
+    REGLAS DE EXTRACCION:
+    1. IGNORA la columna "Cve. Sat" / "ClaveProdServ" / "Cve SAT" (codigos SAT de 8 digitos). Usa SIEMPRE la columna "Código" / "Clave" / "SKU" propia del proveedor.
+    2. Usa siempre el TOTAL final de la linea (con IVA e IEPS incluidos), NO el subtotal.
+    3. Resta cualquier descuento/promoción que aparezca debajo del producto al "costo_total_linea".
+    4. Ignora líneas de envío, flete o servicio.
+    5. En "descripcion_ticket" NO uses acentos ni la letra ñ.
+    6. Estima "piezas_por_paquete" (entero):
+       - PIEZA, PZA, UNIDAD, H87 -> 1
+       - CAJA, XBX, PAQ, CHAROLA, TIRA: "N/contenido" -> N (ej. 12/1LT -> 12), "N+M/contenido" -> N+M (ej. 20+2/185GR -> 22), "N/M/contenido" -> N (ej. 10/4/600HD -> 10). Si no es claro -> 1.
 
-    2. Si NO está en el Diccionario Maestro, busca si existe en el CATÁLOGO DE ELEVENTA DE LA TIENDA:
-       {json.dumps(catalogo_eleventa, ensure_ascii=False)}
-       Si encuentras el producto equivalente en el catálogo de eleventa, llena "codigo_eleventa_sugerido" con su código exacto, "nombre_eleventa_sugerido" con su nombre en eleventa, y "piezas_por_paquete" (ej. 1 si se vende por pieza/bolsa individual, o el número de piezas si viene en caja/tira). Si no existe en ninguno, pon "PENDIENTE_ALTA".
-    3. Reglas de limpieza y descuentos:
-- Si debajo de un producto aparece una línea de descuento o promoción (ej. "COMBINA 2X$145 -$35.00"), RESTA ese descuento al "costo_total_linea" de ese producto para que el costo sea el real pagado.
-- Ignora por completo líneas de envío, flete o servicio (ej. "E DOMICILI").
-- En "descripcion_ticket" NO uses acentos ni la letra ñ (ej. escribe "La Costena Pure" en vez de "La Costeña Puré").
- 
-    REGLAS DE EXTRACCION (APLICAN PARA CUALQUIER PROVEEDOR):
-1. IGNORA la columna "Cve. Sat" / "ClaveProdServ" / "Cve SAT" (codigos SAT de 8 digitos como 10101815, 24111500, 50191507). Usa SIEMPRE la columna "Código" / "Clave" / "SKU" propia del proveedor como identificador.
-2. Usa siempre el TOTAL final de la linea (con IVA e IEPS incluidos), NO el importe subtotal antes de impuestos.
-3. Estima el campo "piezas_por_paquete" (numero entero) segun la columna Unidad y la Descripcion:
-   - Si Unidad es PIEZA, PZA, UNIDAD o H87 -> 1.
-   - Si Unidad es CAJA, XBX, PAQ, CHAROLA o TIRA:
-     * Patron "N/contenido" (ej. "12/1LT", "20/500GR", "27/180ML") -> N (12, 20, 27).
-     * Patron "N+M/contenido" (ej. "20+2/185GR") -> N+M (22).
-     * Patron "N/M/contenido" (ej. "10/4/600HD") -> usa N (10 paquetes) como sugerencia conservadora.
-     * Si no hay patron claro -> 1.
-    
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {{
       "proveedor": "NOMBRE_PROVEEDOR_EN_MAYUSCULAS",
       "items": [
         {{
-          "id_ticket": "clave o código corto en el ticket (o nombre abreviado en mayúsculas si no trae clave)",
-          "descripcion_ticket": "descripción exacta como viene en el ticket",
+          "id_ticket": "clave o código del proveedor",
+          "descripcion_ticket": "descripción exacta sin acentos",
           "cantidad": 1,
           "costo_total_linea": 0.00,
-          "codigo_eleventa_sugerido": "código encontrado o PENDIENTE_ALTA",
+          "piezas_por_paquete": 1
+        }}
+      ]
+    }}
+    """
+
+    # Paso 1: leer la foto (ligero, sin catálogo)
+    resp_foto = client.models.generate_content(
+        model="gemini-3.5-flash-lite",
+        contents=[img, prompt],
+        config=types.GenerateContentConfig(temperature=0.1)
+    )
+    txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
+    datos_foto = json.loads(txt_foto)
+
+    # Paso 2: cruzar solo texto contra el diccionario + los 2,440 productos en formato compacto
+    prompt_cruce = f"""
+    Cruza cada producto extraído de este ticket contra el DICCIONARIO y el CATÁLOGO DE ELEVENTA.
+    - Primero busca en DICCIONARIO (formato: Proveedor|ID_Ticket|Codigo_Eleventa|Nombre_Eleventa|Piezas).
+    - Si no está, busca el equivalente en CATÁLOGO (formato: Codigo_Eleventa|Nombre_Eleventa).
+    - Si encuentras equivalencia, llena "codigo_eleventa_sugerido" y "nombre_eleventa_sugerido" con los datos EXACTOS del catálogo.
+    - Si NO existe en ninguno, deja "codigo_eleventa_sugerido": "PENDIENTE_ALTA".
+
+    DICCIONARIO:
+    {lista_dic_txt}
+
+    CATÁLOGO ELEVENTA:
+    {lista_el_txt}
+
+    PRODUCTOS DEL TICKET:
+    {json.dumps(datos_foto.get("items", []), ensure_ascii=False)}
+
+    Responde ÚNICAMENTE con un JSON válido (sin markdown) con la misma estructura:
+    {{
+      "proveedor": "{datos_foto.get('proveedor', 'TICKET_FOTO')}",
+      "items": [
+        {{
+          "id_ticket": "...",
+          "descripcion_ticket": "...",
+          "cantidad": 1,
+          "costo_total_linea": 0.00,
+          "codigo_eleventa_sugerido": "código exacto o PENDIENTE_ALTA",
           "nombre_eleventa_sugerido": "nombre en eleventa",
           "piezas_por_paquete": 1
         }}
@@ -448,7 +484,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
 
     response = client.models.generate_content(
         model="gemini-3.5-flash-lite",
-        contents=[img, prompt],
+        contents=prompt_cruce,
         config=types.GenerateContentConfig(temperature=0.1)
     )
 
@@ -615,8 +651,8 @@ def analizar_archivo_subido(ruta_archivo):
                             "Precio Costo": comp["Precio Costo"],
                             "Existencia": comp["Existencia"]
                         })
-            co
-            ntinue
+            continue
+            
         # 3) Si no está en Diccionario, usa el cruce automático que ya encontró Gemini en el catálogo de eleventa
         cod_sug = normalizar_codigo(item.get("Codigo_Sugerido", ""))
         pzas_sug = int(item.get("Piezas_Por_Paquete", 1) or 1)
