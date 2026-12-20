@@ -415,7 +415,18 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
 - Si debajo de un producto aparece una línea de descuento o promoción (ej. "COMBINA 2X$145 -$35.00"), RESTA ese descuento al "costo_total_linea" de ese producto para que el costo sea el real pagado.
 - Ignora por completo líneas de envío, flete o servicio (ej. "E DOMICILI").
 - En "descripcion_ticket" NO uses acentos ni la letra ñ (ej. escribe "La Costena Pure" en vez de "La Costeña Puré").
-
+ 
+    REGLAS DE EXTRACCION (APLICAN PARA CUALQUIER PROVEEDOR):
+1. IGNORA la columna "Cve. Sat" / "ClaveProdServ" / "Cve SAT" (codigos SAT de 8 digitos como 10101815, 24111500, 50191507). Usa SIEMPRE la columna "Código" / "Clave" / "SKU" propia del proveedor como identificador.
+2. Usa siempre el TOTAL final de la linea (con IVA e IEPS incluidos), NO el importe subtotal antes de impuestos.
+3. Estima el campo "piezas_por_paquete" (numero entero) segun la columna Unidad y la Descripcion:
+   - Si Unidad es PIEZA, PZA, UNIDAD o H87 -> 1.
+   - Si Unidad es CAJA, XBX, PAQ, CHAROLA o TIRA:
+     * Patron "N/contenido" (ej. "12/1LT", "20/500GR", "27/180ML") -> N (12, 20, 27).
+     * Patron "N+M/contenido" (ej. "20+2/185GR") -> N+M (22).
+     * Patron "N/M/contenido" (ej. "10/4/600HD") -> usa N (10 paquetes) como sugerencia conservadora.
+     * Si no hay patron claro -> 1.
+    
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {{
       "proveedor": "NOMBRE_PROVEEDOR_EN_MAYUSCULAS",
@@ -821,7 +832,8 @@ with tab1:
             st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
             df_pend = pd.DataFrame(pendientes)
             df_pend["Codigo_Eleventa"] = ""
-            df_pend["Piezas_Por_Paquete"] = 1
+            df_pend["Piezas_Por_Paquete"] = df_pend.get("Piezas_Sugeridas", 1)
+            df_pend["Piezas_Por_Paquete"] = pd.to_numeric(df_pend["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
             df_pend_edit = st.data_editor(df_pend, use_container_width=True)
 
             if st.button("💾 Guardar Pendientes en Diccionario y Re-procesar"):
