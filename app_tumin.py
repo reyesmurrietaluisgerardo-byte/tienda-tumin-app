@@ -543,7 +543,8 @@ def analizar_archivo_subido(ruta_archivo):
 
         # 2) Si no está en el diccionario, busca el código en el Diccionario de OTRO proveedor
         #    o en el catálogo de eleventa (si está disponible) y LO AUTO-APRENDE
-        if match.empty and id_norm.isdigit() and len(id_norm) >= 8:
+        # Solo los códigos de barras reales (UPC/EAN) tienen entre 12 y 14 dígitos
+        if match.empty and id_norm.isdigit() and len(id_norm) >= 12:
             match_otro_prov = diccionario[
                 diccionario["Codigo_Eleventa"].apply(normalizar_codigo) == id_norm
             ]
@@ -832,7 +833,8 @@ with tab1:
             st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
             df_pend = pd.DataFrame(pendientes)
             df_pend["Codigo_Eleventa"] = ""
-            df_pend["Piezas_Por_Paquete"] = df_pend.get("Piezas_Sugeridas", 1)
+            if "Piezas_Por_Paquete" not in df_pend.columns:
+                df_pend["Piezas_Por_Paquete"] = df_pend.get("Piezas_Sugeridas", 1)
             df_pend["Piezas_Por_Paquete"] = pd.to_numeric(df_pend["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
             df_pend_edit = st.data_editor(df_pend, use_container_width=True)
 
