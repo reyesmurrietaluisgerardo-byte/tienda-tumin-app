@@ -962,17 +962,26 @@ with tab2:
 
     df_editado = st.data_editor(
         df_vista,
-        use_container_width=True,
+        width="stretch",
         num_rows="dynamic",
         key="editor_diccionario"
     )
 
     if st.button("💾 Guardar cambios en Diccionario"):
         if filtro:
-            df_dic_view.loc[df_editado.index] = df_editado
+            # 1. Actualiza solo las filas que ya existían en el diccionario
+            idx_existentes = df_editado.index.intersection(df_dic_view.index)
+            df_dic_view.loc[idx_existentes] = df_editado.loc[idx_existentes]
+
+            # 2. Si se agregaron filas nuevas mientras filtrabas, las añade al final
+            idx_nuevos = df_editado.index.difference(df_dic_view.index)
+            if len(idx_nuevos) > 0:
+                df_dic_view = pd.concat([df_dic_view, df_editado.loc[idx_nuevos]], ignore_index=True)
+
             df_guardar = df_dic_view
         else:
             df_guardar = df_editado
+
         with pd.ExcelWriter(obtener_ruta_diccionario(), engine="openpyxl") as writer:
             df_guardar.to_excel(writer, sheet_name="Diccionario_Maestro", index=False)
             df_combos.to_excel(writer, sheet_name="Reglas_Combos_Mixtos", index=False, startrow=2)
