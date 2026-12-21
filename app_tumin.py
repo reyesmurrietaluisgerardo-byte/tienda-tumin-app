@@ -430,7 +430,8 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     1. NO omitas ni resumas ningún renglón de producto bajo "VENTA". Si el ticket tiene 15 renglones, devuelve los 15.
     2. IGNORA la sección "CAMBIO FISICO" (no la sumes al inventario).
     3. IGNORA la columna "Cve. Sat" / "ClaveProdServ". Si el ticket trae Código/SKU propio del proveedor úsalo en "id_ticket"; si NO trae código (como en tickets de Bimbo), deja "id_ticket" igual a la descripción limpia en mayúsculas.
-    4. Usa siempre el TOTAL final de la línea con impuestos incluidos. Si el ticket muestra columna "IMP." (ej. 8.0% de IEPS o 16% IVA) y el total de la línea NO lo incluye, multiplica ese total por (1 + impuesto/100).
+    4. En "costo_total_linea" pon el importe de la línea tal como aparece impreso en el ticket.
+       Si el ticket trae una columna de impuesto aparte (ej. "IMP." con 8.0% de IEPS o 16% de IVA) que NO esté sumada en el importe de la línea, pon ese número en "impuesto_pct" (ej. 8.0). Si dice 0.0% o si el precio ya incluye impuestos, pon 0.0.
     5. Resta cualquier descuento/promoción que aparezca debajo del producto al "costo_total_linea".
     6. Ignora líneas de envío, flete, servicio o nota de crédito global.
     7. En "descripcion_ticket" NO uses acentos ni la letra ñ.
@@ -448,6 +449,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
           "descripcion_ticket": "descripción exacta sin acentos",
           "cantidad": 1,
           "costo_total_linea": 0.00,
+          "impuesto_pct": 0.0,
           "piezas_por_paquete": 1
         }
       ]
@@ -477,16 +479,22 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     datos_foto = json.loads(txt_foto)
     items_foto = datos_foto.get("items", [])
 
+    # Suma el IEPS / IVA en Python antes de cruzar (así nunca se pierde)
+    for it in items_foto:
+        imp_pct = float(it.get("impuesto_pct", 0) or 0)
+        costo_base = float(it.get("costo_total_linea", 0) or 0)
+        if imp_pct > 0:
+            it["costo_total_linea"] = round(costo_base * (1 + imp_pct / 100.0), 2)
+
     # Paso 2: cruzar solo texto contra el diccionario + catálogo
     prompt_cruce = f"""
     Cruza CADA producto de PRODUCTOS DEL TICKET contra el DICCIONARIO y el CATÁLOGO DE ELEVENTA.
 
     REGLAS ESTRICTAS:
     1. DEVUELVE EXACTAMENTE los {len(items_foto)} productos recibidos en PRODUCTOS DEL TICKET. NO omitas, NO fusiones ni agregues ninguno.
-    2. NO cambies "cantidad", "costo_total_linea" ni "piezas_por_paquete" que ya vienen en PRODUCTOS DEL TICKET (salvo que exista una regla exacta en DICCIONARIO).
+    2. NO cambies "cantidad", "costo_total_linea" ni "piezas_por_paquete" que ya vienen en PRODUCTOS DEL TICKET (ya incluyen impuestos).
     3. Primero busca en DICCIONARIO (Proveedor|ID_Ticket|Codigo_Eleventa|Nombre_Eleventa|Piezas).
-    4. En "costo_total_linea" pon el importe de la línea tal como aparece impreso en el ticket.
-       Si el ticket trae una columna de impuesto aparte (ej. "IMP." con 8.0% de IEPS o 16% de IVA) que NO esté sumada en el importe de la línea, pon ese número en "impuesto_pct" (ej. 8.0). Si dice 0.0% o si el precio ya incluye impuestos, pon 0.0.
+    4. Si no está, busca en CATÁLOGO (Codigo_Eleventa|Nombre_Eleventa). SOLO empata si el producto Y el gramaje/presentación coinciden claramente (ej. NO empates 365g con 180g, ni 6p con 3p).
     5. Si NO hay coincidencia clara y exacta, deja "codigo_eleventa_sugerido": "PENDIENTE_ALTA".
 
     DICCIONARIO:
@@ -507,7 +515,6 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
           "descripcion_ticket": "...",
           "cantidad": 1,
           "costo_total_linea": 0.00,
-          "impuesto_pct": 0.0,
           "codigo_eleventa_sugerido": "código exacto o PENDIENTE_ALTA",
           "nombre_eleventa_sugerido": "nombre en eleventa",
           "piezas_por_paquete": 1
@@ -543,7 +550,6 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     aprendidos = []
     nuevos_para_sheets = []
 
-    # Usamos la copia en memoria UNA sola vez para no gastar lecturas en el ciclo
     claves_existentes = set(
         zip(
             diccionario_df["Proveedor"].fillna("").astype(str).str.strip().str.upper(),
@@ -553,9 +559,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
 
     for it in datos.get("items", []):
         cant = float(it.get("cantidad", 1))
-        costo_base = float(it.get("costo_total_linea", 0))
-        imp_pct = float(it.get("impuesto_pct", 0) or 0)
-        costo_tot = round(costo_base * (1 + imp_pct / 100.0), 2)
+        costo_tot = float(it.get("costo_total_linea", 0))
         id_tk = str(it.get("id_ticket", "")).strip().upper()
         desc_tk = str(it.get("descripcion_ticket", "")).strip()
         cod_sug = str(it.get("codigo_eleventa_sugerido", "PENDIENTE_ALTA")).strip()
@@ -588,7 +592,6 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 "Piezas_Por_Paquete": pzs_paq
             })
 
-    # Guarda TODOS los productos nuevos en UNA sola llamada a Google Sheets
     if nuevos_para_sheets:
         sh = conectar_hoja_diccionario()
         ws = sh.worksheet("Diccionario_Maestro")
