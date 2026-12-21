@@ -514,14 +514,23 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     }}
     """
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt_cruce,
-        config=types.GenerateContentConfig(
-            temperature=0.0,
-            response_mime_type="application/json"
-        )
-    )
+    response = None
+    for intento in range(3):
+        try:
+            response = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=prompt_cruce,
+                config=types.GenerateContentConfig(
+                    temperature=0.0,
+                    response_mime_type="application/json"
+                )
+            )
+            break
+        except Exception as e:
+            if intento == 2:
+                st.error(f"⚠️ Los servidores de Gemini están saturados en este momento. Intenta de nuevo en unos segundos. ({e})")
+                st.stop()
+            time.sleep(3 * (intento + 1))
 
     texto_resp = re.sub(r'^```json\s*|\s*```$', '', response.text.strip(), flags=re.IGNORECASE).strip()
     datos = json.loads(texto_resp)
