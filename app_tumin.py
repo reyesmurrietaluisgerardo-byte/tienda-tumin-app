@@ -485,7 +485,8 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     1. DEVUELVE EXACTAMENTE los {len(items_foto)} productos recibidos en PRODUCTOS DEL TICKET. NO omitas, NO fusiones ni agregues ninguno.
     2. NO cambies "cantidad", "costo_total_linea" ni "piezas_por_paquete" que ya vienen en PRODUCTOS DEL TICKET (salvo que exista una regla exacta en DICCIONARIO).
     3. Primero busca en DICCIONARIO (Proveedor|ID_Ticket|Codigo_Eleventa|Nombre_Eleventa|Piezas).
-    4. Si no está, busca en CATÁLOGO (Codigo_Eleventa|Nombre_Eleventa). SOLO empata si el producto Y el gramaje/presentación coinciden claramente (ej. NO empates 365g con 180g, ni 6p con 3p).
+    4. En "costo_total_linea" pon el importe de la línea tal como aparece impreso en el ticket.
+       Si el ticket trae una columna de impuesto aparte (ej. "IMP." con 8.0% de IEPS o 16% de IVA) que NO esté sumada en el importe de la línea, pon ese número en "impuesto_pct" (ej. 8.0). Si dice 0.0% o si el precio ya incluye impuestos, pon 0.0.
     5. Si NO hay coincidencia clara y exacta, deja "codigo_eleventa_sugerido": "PENDIENTE_ALTA".
 
     DICCIONARIO:
@@ -506,6 +507,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
           "descripcion_ticket": "...",
           "cantidad": 1,
           "costo_total_linea": 0.00,
+          "impuesto_pct": 0.0,
           "codigo_eleventa_sugerido": "código exacto o PENDIENTE_ALTA",
           "nombre_eleventa_sugerido": "nombre en eleventa",
           "piezas_por_paquete": 1
@@ -551,7 +553,9 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
 
     for it in datos.get("items", []):
         cant = float(it.get("cantidad", 1))
-        costo_tot = float(it.get("costo_total_linea", 0))
+        costo_base = float(it.get("costo_total_linea", 0))
+        imp_pct = float(it.get("impuesto_pct", 0) or 0)
+        costo_tot = round(costo_base * (1 + imp_pct / 100.0), 2)
         id_tk = str(it.get("id_ticket", "")).strip().upper()
         desc_tk = str(it.get("descripcion_ticket", "")).strip()
         cod_sug = str(it.get("codigo_eleventa_sugerido", "PENDIENTE_ALTA")).strip()
