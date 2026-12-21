@@ -890,46 +890,38 @@ with tab1:
             st.warning(f"⚠️ {len(pendientes)} producto(s) aún no existen en eleventa (llena su Código de Barras y dale Guardar para aprenderlos):")
             df_pend = pd.DataFrame(pendientes)
             df_pend["Codigo_Eleventa"] = (
-            df_pend["Codigo_Sugerido"].fillna("").astype(str).replace("PENDIENTE_ALTA", "")
-            if "Codigo_Sugerido" in df_pend.columns
-            else ""
+                df_pend["Codigo_Sugerido"].fillna("").astype(str).replace("PENDIENTE_ALTA", "")
+                if "Codigo_Sugerido" in df_pend.columns
+                else ""
             )
             if "Piezas_Por_Paquete" not in df_pend.columns:
                 df_pend["Piezas_Por_Paquete"] = df_pend.get("Piezas_Sugeridas", 1)
             df_pend["Piezas_Por_Paquete"] = pd.to_numeric(df_pend["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
-            df_pend_edit = st.data_editor(df_pend, use_container_width=True)
+            df_pend_edit = st.data_editor(df_pend, width="stretch")
 
             if st.button("💾 Guardar Pendientes en Diccionario y Re-procesar"):
-                nuevas_filas = []
-                pendientes_restantes = []
-                for _, r in df_pend_edit.iterrows():
-                    cod_nuevo = str(r.get("Codigo_Eleventa", "")).strip()
-                    if cod_nuevo:
-                        pzas = int(r.get("Piezas_Por_Paquete", 1) or 1)
-                        cant = float(r.get("Cantidad", 1) or 1)
-                        costo_linea = float(r.get("Costo_Total_Linea", 0) or 0)
-                        existencia = cant * pzas
-                        costo_unit = round(costo_linea / existencia, 2) if existencia > 0 else 0.0
-
-                        # 1) Guarda en el Diccionario Maestro para siempre
+                guardados = 0
+                for _, row in df_pend_edit.iterrows():
+                    cod = str(row.get("Codigo_Eleventa", "")).strip()
+                    if cod:
                         guardar_en_diccionario(
-                            str(r["Proveedor"]), str(r["ID"]), str(r["Texto_Original"]),
-                            cod_nuevo, str(r["Texto_Original"]), pzas
+                            row.get("Proveedor", st.session_state.get("prov", "VARIOS")),
+                            row.get("ID", ""),
+                            row.get("Texto_Original", ""),
+                            cod,
+                            row.get("Texto_Original", ""),
+                            int(row.get("Piezas_Por_Paquete", 1))
                         )
-                        # 2) Suma EN EL MOMENTO a la tabla verde de listos para eleventa
-                        nuevas_filas.append({
-                            "Codigo": cod_nuevo,
-                            "Descripcion": str(r["Texto_Original"]),
-                            "Precio Costo": costo_unit,
-                            "Existencia": existencia
-                        })
-                    else:
-                        pendientes_restantes.append(r.to_dict())
-
-                if nuevas_filas:
-                    st.session_state["filas_ok"].extend(nuevas_filas)
-                st.session_state["pendientes"] = pendientes_restantes
-                st.rerun()
+                        guardados += 1
+                if guardados > 0:
+                    st.success(f"✅ {guardados} producto(s) guardados en el Diccionario Maestro. Re-procesando...")
+                    filas_ok, pendientes_nuevos, prov, aprendidos = analizar_archivo_subido(st.session_state["ruta_temp"])
+                    st.session_state["filas_ok"] = filas_ok
+                    st.session_state["pendientes"] = pendientes_nuevos
+                    st.session_state["prov"] = prov
+                    st.rerun()
+                else:
+                    st.warning("Escribe al menos un Código de Barras en la columna Codigo_Eleventa.")
 with tab2:
     st.subheader("Agregar producto manualmente al Diccionario Maestro")
     with st.form("form_alta_diccionario"):
