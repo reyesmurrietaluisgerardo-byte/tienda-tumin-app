@@ -956,9 +956,26 @@ with tab2:
     filtro = st.text_input("Buscar por producto, código o proveedor:")
     if filtro:
         mask = df_dic_view.apply(lambda r: filtro.lower() in str(r.values).lower(), axis=1)
-        st.dataframe(df_dic_view[mask], use_container_width=True)
+        df_vista = df_dic_view[mask]
     else:
-        st.dataframe(df_dic_view, use_container_width=True)
+        df_vista = df_dic_view
+
+    df_editado = st.data_editor(
+        df_vista,
+        use_container_width=True,
+        num_rows="dynamic",
+        key="editor_diccionario"
+    )
+
+    if st.button("💾 Guardar cambios en Diccionario"):
+        if filtro:
+            df_dic_view.loc[df_editado.index] = df_editado
+            df_guardar = df_dic_view
+        else:
+            df_guardar = df_editado
+        df_guardar.to_excel(obtener_ruta_diccionario(), index=False)
+        st.success("✅ Cambios guardados en el Diccionario Maestro.")
+        st.rerun()
 
     with open(obtener_ruta_diccionario(), "rb") as f_dic:
         st.download_button(
@@ -967,8 +984,6 @@ with tab2:
             file_name="diccionario_maestro_Tumin_v3.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
-
-
 with tab3:
     st.subheader("📈 Historial de Compras y Proyección de Demanda")
     if os.path.exists(ARCHIVO_HISTORIAL):
