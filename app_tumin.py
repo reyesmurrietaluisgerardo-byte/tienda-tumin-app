@@ -171,7 +171,7 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
         "NO"
     ])
     return True
-3. Actualiza el botón de guardar en tab2
+
 Dentro de with tab2:, reemplaza el bloque if st.button("💾 Guardar cambios en Diccionario"): por este para que suba tus ediciones directo a Google Sheets:
 
 Python
