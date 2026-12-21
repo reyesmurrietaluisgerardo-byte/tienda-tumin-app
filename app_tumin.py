@@ -440,11 +440,20 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     """
 
     # Paso 1: leer la foto (ligero, sin catálogo)
-    resp_foto = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=[img, prompt],
-        config=types.GenerateContentConfig(temperature=0.1)
-    )
+    resp_foto = None
+    for intento in range(3):
+        try:
+            resp_foto = client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=[img, prompt],
+                config=types.GenerateContentConfig(temperature=0.1)
+            )
+            break
+        except Exception as e:
+            if intento == 2:
+                st.error(f"⚠️ Los servidores de Gemini están ocupados en este momento. Intenta de nuevo en unos segundos. ({e})")
+                st.stop()
+            time.sleep(2)
     txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
     datos_foto = json.loads(txt_foto)
 
