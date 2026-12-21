@@ -536,8 +536,18 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     datos = json.loads(texto_resp)
 
     proveedor = str(datos.get("proveedor", "TICKET_FOTO")).strip().upper()
+
     items = []
     aprendidos = []
+    nuevos_para_sheets = []
+
+    # Usamos la copia en memoria UNA sola vez para no gastar lecturas en el ciclo
+    claves_existentes = set(
+        zip(
+            diccionario_df["Proveedor"].fillna("").astype(str).str.strip().str.upper(),
+            diccionario_df["Identificador_Ticket"].fillna("").astype(str).str.strip().str.upper()
+        )
+    )
 
     for it in datos.get("items", []):
         cant = float(it.get("cantidad", 1))
@@ -549,8 +559,18 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         pzs_paq = int(it.get("piezas_por_paquete", 1) or 1)
 
         if cod_sug and cod_sug != "PENDIENTE_ALTA" and id_tk:
-            fue_nuevo = guardar_en_diccionario(proveedor, id_tk, desc_tk, cod_sug, nom_sug, pzs_paq)
-            if fue_nuevo:
+            clave = (proveedor, id_tk)
+            if clave not in claves_existentes:
+                claves_existentes.add(clave)
+                nuevos_para_sheets.append([
+                    proveedor,
+                    id_tk,
+                    desc_tk,
+                    cod_sug,
+                    nom_sug,
+                    pzs_paq,
+                    "NO"
+                ])
                 aprendidos.append(f"{proveedor}: {desc_tk} -> {nom_sug} ({cod_sug})")
 
         if cant > 0:
@@ -563,6 +583,14 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 "Codigo_Sugerido": cod_sug,
                 "Piezas_Por_Paquete": pzs_paq
             })
+
+    # Guarda TODOS los productos nuevos en UNA sola llamada a Google Sheets
+    if nuevos_para_sheets:
+        sh = conectar_hoja_diccionario()
+        ws = sh.worksheet("Diccionario_Maestro")
+        ws.append_rows(nuevos_para_sheets)
+        cargar_diccionarios.clear()
+
     return items, proveedor, aprendidos
 
     
