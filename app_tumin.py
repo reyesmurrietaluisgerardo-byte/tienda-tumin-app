@@ -172,30 +172,6 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
     ])
     return True
 
-Dentro de with tab2:, reemplaza el bloque if st.button("💾 Guardar cambios en Diccionario"): por este para que suba tus ediciones directo a Google Sheets:
-
-Python
-    if st.button("💾 Guardar cambios en Diccionario"):
-        if filtro:
-            idx_existentes = df_editado.index.intersection(df_dic_view.index)
-            df_dic_view.loc[idx_existentes] = df_editado.loc[idx_existentes]
-            idx_nuevos = df_editado.index.difference(df_dic_view.index)
-            if len(idx_nuevos) > 0:
-                df_dic_view = pd.concat([df_dic_view, df_editado.loc[idx_nuevos]], ignore_index=True)
-            df_guardar = df_dic_view
-        else:
-            df_guardar = df_editado
-
-        sh = conectar_hoja_diccionario()
-        ws = sh.worksheet("Diccionario_Maestro")
-        df_subir = df_guardar.fillna("").astype(str)
-        ws.clear()
-        ws.update([df_subir.columns.tolist()] + df_subir.values.tolist())
-
-        st.success("✅ Cambios guardados en tiempo real en Google Sheets.")
-        st.rerun()
-
-
 def registrar_historial_compras(df_agrupado, proveedor_origen, empleado):
     fecha_hoy = time.strftime("%Y-%m-%d %H:%M:%S")
     df_reg = df_agrupado.copy()
