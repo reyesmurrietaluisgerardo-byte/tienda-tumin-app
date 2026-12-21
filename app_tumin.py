@@ -48,28 +48,44 @@ def obtener_ruta_diccionario():
 # ==============================================================================
 # 2. DICCIONARIO, CATÁLOGO ELEVENTA E HISTORIAL
 # ==============================================================================
+import json
+import gspread
+from google.oauth2.service_account import Credentials
+
+SHEET_ID = "1mDt6_q4-5BKNX5DflaJpFAgMHbZzUmBJ"
+
+def conectar_hoja_diccionario():
+    info = json.loads(st.secrets["gdrive_service_account"])
+    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    creds = Credentials.from_service_account_info(info, scopes=scopes)
+    gc = gspread.authorize(creds)
+    return gc.open_by_key(SHEET_ID)
+
+
+
 def cargar_diccionarios():
-    import glob
-    ruta_dic = ARCHIVO_DICCIONARIO
-    if not os.path.exists(ruta_dic):
-        # Si no está en la ruta exacta, busca cualquier diccionario en la carpeta de la app
-        archivos_encontrados = glob.glob(os.path.join(BASE_DIR, "*diccionario*.xlsx")) + glob.glob("*diccionario*.xlsx")
-        if archivos_encontrados:
-            ruta_dic = archivos_encontrados[0]
-        else:
-            st.error(f"No se encontró el archivo. Archivos visibles en el servidor: {os.listdir(BASE_DIR)}")
-            st.stop()
+    sh = conectar_hoja_diccionario()
 
-    df_main = pd.read_excel(ruta_dic, sheet_name="Diccionario_Maestro", dtype=str)
+    # Hoja 1: Diccionario_Maestro
+    ws_main = sh.worksheet("Diccionario_Maestro")
+    datos_main = ws_main.get_all_values()
+    df_main = pd.DataFrame(datos_main[1:], columns=datos_main[0])
     df_main["Piezas_Por_Paquete"] = pd.to_numeric(df_main["Piezas_Por_Paquete"], errors="coerce").fillna(1).astype(int)
-    df_main["Identificador_Ticket"] = df_main["Identificador_Ticket"].fillna("").str.strip().str.upper()
-    df_main["Proveedor"] = df_main["Proveedor"].fillna("").str.strip().str.upper()
-    df_main["Ignorar"] = df_main["Ignorar"].fillna("NO").str.strip().str.upper()
+    df_main["Identificador_Ticket"] = df_main["Identificador_Ticket"].fillna("").astype(str).str.strip().str.upper()
+    df_main["Proveedor"] = df_main["Proveedor"].fillna("").astype(str).str.strip().str.upper()
+    df_main["Ignorar"] = df_main["Ignorar"].fillna("NO").astype(str).str.strip().str.upper()
 
-    df_combos = pd.read_excel(ruta_dic, sheet_name="Reglas_Combos_Mixtos", skiprows=2, dtype=str)
-    df_combos["ID_Combo_Juntos"] = df_combos["ID_Combo_Juntos"].fillna("").str.strip()
+    # Hoja 2: Reglas_Combos_Mixtos (encabezados en fila 3, igual que skiprows=2)
+    ws_combos = sh.worksheet("Reglas_Combos_Mixtos")
+    datos_combos = ws_combos.get_all_values()
+    if len(datos_combos) > 3:
+        df_combos = pd.DataFrame(datos_combos[3:], columns=datos_combos[2])
+    else:
+        df_combos = pd.DataFrame(columns=datos_combos[2] if len(datos_combos) > 2 else [])
+    df_combos["ID_Combo_Juntos"] = df_combos["ID_Combo_Juntos"].fillna("").astype(str).str.strip()
     df_combos["Piezas_Componente"] = pd.to_numeric(df_combos["Piezas_Componente"], errors="coerce").fillna(1).astype(int)
     df_combos["Proporcion_Costo"] = pd.to_numeric(df_combos["Proporcion_Costo"], errors="coerce").fillna(1.0).astype(float)
+
     return df_main, df_combos
     
 def normalizar_codigo(codigo):
@@ -135,7 +151,6 @@ def subir_a_google_drive(ruta_local, nombre_archivo):
         return False, str(e)
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
-    import glob
     df_actual, _ = cargar_diccionarios()
     existe = df_actual[
         (df_actual["Proveedor"] == proveedor.strip().upper()) &
@@ -144,16 +159,9 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
     if not existe.empty:
         return False
 
-    # Busca la ruta real del diccionario en la nube o en local
-    ruta_dic = ARCHIVO_DICCIONARIO
-    if not os.path.exists(ruta_dic):
-        encontrados = glob.glob(os.path.join(BASE_DIR, "*diccionario*.xlsx")) + glob.glob("*diccionario*.xlsx")
-        if encontrados:
-            ruta_dic = encontrados[0]
-
-    wb = openpyxl.load_workbook(ruta_dic)
-    ws = wb["Diccionario_Maestro"]
-    ws.append([
+    sh = conectar_hoja_diccionario()
+    ws = sh.worksheet("Diccionario_Maestro")
+    ws.append_row([
         proveedor.strip().upper(),
         id_ticket.strip().upper(),
         ref_ticket.strip(),
@@ -162,8 +170,30 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
         int(piezas_paq),
         "NO"
     ])
-    wb.save(ruta_dic)
     return True
+3. Actualiza el botón de guardar en tab2
+Dentro de with tab2:, reemplaza el bloque if st.button("💾 Guardar cambios en Diccionario"): por este para que suba tus ediciones directo a Google Sheets:
+
+Python
+    if st.button("💾 Guardar cambios en Diccionario"):
+        if filtro:
+            idx_existentes = df_editado.index.intersection(df_dic_view.index)
+            df_dic_view.loc[idx_existentes] = df_editado.loc[idx_existentes]
+            idx_nuevos = df_editado.index.difference(df_dic_view.index)
+            if len(idx_nuevos) > 0:
+                df_dic_view = pd.concat([df_dic_view, df_editado.loc[idx_nuevos]], ignore_index=True)
+            df_guardar = df_dic_view
+        else:
+            df_guardar = df_editado
+
+        sh = conectar_hoja_diccionario()
+        ws = sh.worksheet("Diccionario_Maestro")
+        df_subir = df_guardar.fillna("").astype(str)
+        ws.clear()
+        ws.update([df_subir.columns.tolist()] + df_subir.values.tolist())
+
+        st.success("✅ Cambios guardados en tiempo real en Google Sheets.")
+        st.rerun()
 
 
 def registrar_historial_compras(df_agrupado, proveedor_origen, empleado):
@@ -947,8 +977,10 @@ with tab2:
 
         if st.form_submit_button("💾 Guardar en Diccionario Maestro"):
             if id_new and cod_new and prod_new:
-                guardar_en_diccionario(prov_new, id_new, ref_new, cod_new, prod_new, pzs_new)
-                st.success(f"Guardado: {prod_new} ({pzs_new} pzs/paq).")
+                if guardar_en_diccionario(prov_new, id_new, ref_new, cod_new, prod_new, pzs_new):
+                    st.success(f"Guardado: {prod_new} ({pzs_new} pzs/paq).")
+                else:
+                    st.warning("Ese producto (proveedor + clave) ya existe en el Diccionario Maestro.")
             else:
                 st.error("Llena al menos la Clave en ticket, Código en eleventa y Nombre del producto.")
 
@@ -970,32 +1002,35 @@ with tab2:
 
     if st.button("💾 Guardar cambios en Diccionario"):
         if filtro:
-            # 1. Actualiza solo las filas que ya existían en el diccionario
             idx_existentes = df_editado.index.intersection(df_dic_view.index)
             df_dic_view.loc[idx_existentes] = df_editado.loc[idx_existentes]
-
-            # 2. Si se agregaron filas nuevas mientras filtrabas, las añade al final
             idx_nuevos = df_editado.index.difference(df_dic_view.index)
             if len(idx_nuevos) > 0:
                 df_dic_view = pd.concat([df_dic_view, df_editado.loc[idx_nuevos]], ignore_index=True)
-
             df_guardar = df_dic_view
         else:
             df_guardar = df_editado
 
-        with pd.ExcelWriter(obtener_ruta_diccionario(), engine="openpyxl") as writer:
-            df_guardar.to_excel(writer, sheet_name="Diccionario_Maestro", index=False)
-            df_combos.to_excel(writer, sheet_name="Reglas_Combos_Mixtos", index=False, startrow=2)
-        st.success("✅ Cambios guardados en el Diccionario Maestro.")
-        st.rerun()
+        sh = conectar_hoja_diccionario()
+        ws = sh.worksheet("Diccionario_Maestro")
+        df_subir = df_guardar.fillna("").astype(str)
+        ws.clear()
+        ws.update([df_subir.columns.tolist()] + df_subir.values.tolist())
 
-    with open(obtener_ruta_diccionario(), "rb") as f_dic:
-        st.download_button(
-            label="📥 Descargar Diccionario Maestro Actualizado",
-            data=f_dic.read(),
-            file_name="diccionario_maestro_Tumin_v3.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-        )
+        st.success("✅ Cambios guardados en tiempo real en Google Sheets.")
+        st.toast("✅ Cambios guardados en Google Sheets.")
+
+    import io
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        df_dic_view.to_excel(writer, sheet_name="Diccionario_Maestro", index=False)
+        df_combos.to_excel(writer, sheet_name="Reglas_Combos_Mixtos", index=False, startrow=2)
+    st.download_button(
+        label="📥 Descargar respaldo en Excel (desde Google Sheets)",
+        data=buffer.getvalue(),
+        file_name="diccionario_maestro_Tumin_v3.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
 with tab3:
     st.subheader("📈 Historial de Compras y Proyección de Demanda")
     if os.path.exists(ARCHIVO_HISTORIAL):
