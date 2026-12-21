@@ -52,7 +52,7 @@ import json
 import gspread
 from google.oauth2.service_account import Credentials
 
-SHEET_ID = "1mDt6_q4-5BKNX5DflaJpFAgMHbZzUmBJ"
+SHEET_ID = "1DQ_Ac-J0Sshgs-y9kzsUGy6Q4JV6DFSMBf_oIF9OMQc"
 
 def conectar_hoja_diccionario():
     info = json.loads(st.secrets["gdrive_service_account"])
