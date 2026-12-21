@@ -952,7 +952,7 @@ with tab2:
                 st.error("Llena al menos la Clave en ticket, Código en eleventa y Nombre del producto.")
 
     st.divider()
-    df_dic_view, _ = cargar_diccionarios()
+    df_dic_view, df_combos = cargar_diccionarios()
     filtro = st.text_input("Buscar por producto, código o proveedor:")
     if filtro:
         mask = df_dic_view.apply(lambda r: filtro.lower() in str(r.values).lower(), axis=1)
@@ -973,7 +973,9 @@ with tab2:
             df_guardar = df_dic_view
         else:
             df_guardar = df_editado
-        df_guardar.to_excel(obtener_ruta_diccionario(), index=False)
+        with pd.ExcelWriter(obtener_ruta_diccionario(), engine="openpyxl") as writer:
+            df_guardar.to_excel(writer, sheet_name="Diccionario_Maestro", index=False)
+            df_combos.to_excel(writer, sheet_name="Reglas_Combos_Mixtos", index=False, startrow=2)
         st.success("✅ Cambios guardados en el Diccionario Maestro.")
         st.rerun()
 
