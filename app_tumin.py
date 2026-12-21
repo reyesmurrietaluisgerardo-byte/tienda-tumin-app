@@ -54,15 +54,18 @@ from google.oauth2.service_account import Credentials
 
 SHEET_ID = "1DQ_Ac-J0Sshgs-y9kzsUGy6Q4JV6DFSMBf_oIF9OMQc"
 
-def conectar_hoja_diccionario():
+@st.cache_resource
+def obtener_cliente_gspread():
     info = json.loads(st.secrets["gdrive_service_account"])
     scopes = ["https://www.googleapis.com/auth/spreadsheets"]
     creds = Credentials.from_service_account_info(info, scopes=scopes)
-    gc = gspread.authorize(creds)
+    return gspread.authorize(creds)
+
+def conectar_hoja_diccionario():
+    gc = obtener_cliente_gspread()
     return gc.open_by_key(SHEET_ID)
 
-
-
+@st.cache_data(ttl=60, show_spinner=False)
 def cargar_diccionarios():
     sh = conectar_hoja_diccionario()
 
@@ -87,14 +90,13 @@ def cargar_diccionarios():
     df_combos["Proporcion_Costo"] = pd.to_numeric(df_combos["Proporcion_Costo"], errors="coerce").fillna(1.0).astype(float)
 
     return df_main, df_combos
-    
+
 def normalizar_codigo(codigo):
     """Quita ceros a la izquierda en códigos de barras (ej. UPC-14 '0750...' -> EAN-13 '750...')."""
     c = str(codigo or "").strip().upper()
     if c.isdigit() and len(c) == 14 and c.startswith("0"):
         return c[1:]
     return c
-
 
 def cargar_catalogo_eleventa():
     """Lee el catálogo exportado de eleventa usando los encabezados reales (Código y Producto)."""
@@ -122,6 +124,7 @@ def cargar_catalogo_eleventa():
         }
         for _, r in sub.iterrows()
     ]
+
 def subir_a_google_drive(ruta_local, nombre_archivo):
     """Sube el Excel listo para Eleventa a tu Google Drive usando tu Webhook de Apps Script."""
     try:
@@ -151,10 +154,14 @@ def subir_a_google_drive(ruta_local, nombre_archivo):
         return False, str(e)
 
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
+    prov_u = proveedor.strip().upper()
+    id_u = id_ticket.strip().upper()
+
+    # Usa la copia en caché (evita el error 429 de lecturas por minuto)
     df_actual, _ = cargar_diccionarios()
     existe = df_actual[
-        (df_actual["Proveedor"] == proveedor.strip().upper()) &
-        (df_actual["Identificador_Ticket"] == id_ticket.strip().upper())
+        (df_actual["Proveedor"] == prov_u) &
+        (df_actual["Identificador_Ticket"] == id_u)
     ]
     if not existe.empty:
         return False
@@ -162,16 +169,16 @@ def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el,
     sh = conectar_hoja_diccionario()
     ws = sh.worksheet("Diccionario_Maestro")
     ws.append_row([
-        proveedor.strip().upper(),
-        id_ticket.strip().upper(),
+        prov_u,
+        id_u,
         ref_ticket.strip(),
         codigo_el.strip(),
         prod_el.strip(),
         int(piezas_paq),
         "NO"
     ])
+    cargar_diccionarios.clear()
     return True
-
 def registrar_historial_compras(df_agrupado, proveedor_origen, empleado):
     fecha_hoy = time.strftime("%Y-%m-%d %H:%M:%S")
     df_reg = df_agrupado.copy()
@@ -992,7 +999,8 @@ with tab2:
         df_subir = df_guardar.fillna("").astype(str)
         ws.clear()
         ws.update([df_subir.columns.tolist()] + df_subir.values.tolist())
-
+        cargar_diccionarios.clear()
+        
         st.success("✅ Cambios guardados en tiempo real en Google Sheets.")
         st.toast("✅ Cambios guardados en Google Sheets.")
 
