@@ -412,7 +412,6 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     catalogo_dic = diccionario_df[
         ["Proveedor", "Identificador_Ticket", "Referencia_Ticket", "Producto_Eleventa", "Codigo_Eleventa", "Piezas_Por_Paquete"]
     ].to_dict(orient="records")
-    # 1) Formato compacto: "codigo|nombre" (ocupa ~70% menos tokens que JSON)
     catalogo_eleventa = cargar_catalogo_eleventa()
     lista_dic_txt = "\n".join(
         f"{r.get('Proveedor','')}|{r.get('Identificador_Ticket','')}|{r.get('Codigo_Eleventa','')}|{r.get('Producto_Eleventa','')}|{r.get('Piezas_Por_Paquete',1)}"
@@ -423,33 +422,36 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         for p in catalogo_eleventa
     )
 
-    prompt = f"""
+    prompt = """
     Eres el agente inteligente de inventario de Tienda Tumin (abarrotes en México).
-    Analiza la foto de este ticket/factura de proveedor y extrae todos los productos.
+    Analiza la foto de este ticket/factura de proveedor y extrae ABSOLUTAMENTE TODOS los productos de la sección VENTA.
 
     REGLAS DE EXTRACCION:
-    1. IGNORA la columna "Cve. Sat" / "ClaveProdServ" / "Cve SAT" (codigos SAT de 8 digitos). Usa SIEMPRE la columna "Código" / "Clave" / "SKU" propia del proveedor.
-    2. Usa siempre el TOTAL final de la linea (con IVA e IEPS incluidos), NO el subtotal.
-    3. Resta cualquier descuento/promoción que aparezca debajo del producto al "costo_total_linea".
-    4. Ignora líneas de envío, flete o servicio.
-    5. En "descripcion_ticket" NO uses acentos ni la letra ñ.
-    6. Estima "piezas_por_paquete" (entero):
-       - PIEZA, PZA, UNIDAD, H87 -> 1
-       - CAJA, XBX, PAQ, CHAROLA, TIRA: "N/contenido" -> N (ej. 12/1LT -> 12), "N+M/contenido" -> N+M (ej. 20+2/185GR -> 22), "N/M/contenido" -> N (ej. 10/4/600HD -> 10). Si no es claro -> 1.
+    1. NO omitas ni resumas ningún renglón de producto bajo "VENTA". Si el ticket tiene 15 renglones, devuelve los 15.
+    2. IGNORA la sección "CAMBIO FISICO" (no la sumes al inventario).
+    3. IGNORA la columna "Cve. Sat" / "ClaveProdServ". Si el ticket trae Código/SKU propio del proveedor úsalo en "id_ticket"; si NO trae código (como en tickets de Bimbo), deja "id_ticket" igual a la descripción limpia en mayúsculas.
+    4. Usa siempre el TOTAL final de la línea con impuestos incluidos. Si el ticket muestra columna "IMP." (ej. 8.0% de IEPS o 16% IVA) y el total de la línea NO lo incluye, multiplica ese total por (1 + impuesto/100).
+    5. Resta cualquier descuento/promoción que aparezca debajo del producto al "costo_total_linea".
+    6. Ignora líneas de envío, flete, servicio o nota de crédito global.
+    7. En "descripcion_ticket" NO uses acentos ni la letra ñ.
+    8. Estima "piezas_por_paquete" (entero):
+       - Si es un paquete de venta individual en tienda (ej. Roles 6p 365g, Donita 8p, Mantecadas 6p, Bimbuñuelos 6p) -> 1 (NO pongas 6 ni 8 si se vende el paquete cerrado).
+       - Si hay anotación a mano indicando piezas sueltas (ej. "7 pzs" en Crossantines) -> usa ese número.
+       - Si es caja/charola/tira tipo "12/1LT" -> 12. Si no es claro -> 1.
 
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
-    {{
+    {
       "proveedor": "NOMBRE_PROVEEDOR_EN_MAYUSCULAS",
       "items": [
-        {{
-          "id_ticket": "clave o código del proveedor",
+        {
+          "id_ticket": "clave o descripción si no hay clave",
           "descripcion_ticket": "descripción exacta sin acentos",
           "cantidad": 1,
           "costo_total_linea": 0.00,
           "piezas_por_paquete": 1
-        }}
+        }
       ]
-    }}
+    }
     """
 
     # Paso 1: leer la foto (ligero, sin catálogo)
@@ -459,7 +461,10 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
             resp_foto = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
                 contents=[img, prompt],
-                config=types.GenerateContentConfig(temperature=0.1)
+                config=types.GenerateContentConfig(
+                    temperature=0.0,
+                    response_mime_type="application/json"
+                )
             )
             break
         except Exception as e:
@@ -467,16 +472,21 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 st.error(f"⚠️ Los servidores de Gemini están ocupados en este momento. Intenta de nuevo en unos segundos. ({e})")
                 st.stop()
             time.sleep(2)
+
     txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
     datos_foto = json.loads(txt_foto)
+    items_foto = datos_foto.get("items", [])
 
-    # Paso 2: cruzar solo texto contra el diccionario + los 2,440 productos en formato compacto
+    # Paso 2: cruzar solo texto contra el diccionario + catálogo
     prompt_cruce = f"""
-    Cruza cada producto extraído de este ticket contra el DICCIONARIO y el CATÁLOGO DE ELEVENTA.
-    - Primero busca en DICCIONARIO (formato: Proveedor|ID_Ticket|Codigo_Eleventa|Nombre_Eleventa|Piezas).
-    - Si no está, busca el equivalente en CATÁLOGO (formato: Codigo_Eleventa|Nombre_Eleventa).
-    - Si encuentras equivalencia, llena "codigo_eleventa_sugerido" y "nombre_eleventa_sugerido" con los datos EXACTOS del catálogo.
-    - Si NO existe en ninguno, deja "codigo_eleventa_sugerido": "PENDIENTE_ALTA".
+    Cruza CADA producto de PRODUCTOS DEL TICKET contra el DICCIONARIO y el CATÁLOGO DE ELEVENTA.
+
+    REGLAS ESTRICTAS:
+    1. DEVUELVE EXACTAMENTE los {len(items_foto)} productos recibidos en PRODUCTOS DEL TICKET. NO omitas, NO fusiones ni agregues ninguno.
+    2. NO cambies "cantidad", "costo_total_linea" ni "piezas_por_paquete" que ya vienen en PRODUCTOS DEL TICKET (salvo que exista una regla exacta en DICCIONARIO).
+    3. Primero busca en DICCIONARIO (Proveedor|ID_Ticket|Codigo_Eleventa|Nombre_Eleventa|Piezas).
+    4. Si no está, busca en CATÁLOGO (Codigo_Eleventa|Nombre_Eleventa). SOLO empata si el producto Y el gramaje/presentación coinciden claramente (ej. NO empates 365g con 180g, ni 6p con 3p).
+    5. Si NO hay coincidencia clara y exacta, deja "codigo_eleventa_sugerido": "PENDIENTE_ALTA".
 
     DICCIONARIO:
     {lista_dic_txt}
@@ -485,9 +495,9 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     {lista_el_txt}
 
     PRODUCTOS DEL TICKET:
-    {json.dumps(datos_foto.get("items", []), ensure_ascii=False)}
+    {json.dumps(items_foto, ensure_ascii=False)}
 
-    Responde ÚNICAMENTE con un JSON válido (sin markdown) con la misma estructura:
+    Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {{
       "proveedor": "{datos_foto.get('proveedor', 'TICKET_FOTO')}",
       "items": [
@@ -507,11 +517,13 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     response = client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=prompt_cruce,
-        config=types.GenerateContentConfig(temperature=0.1)
+        config=types.GenerateContentConfig(
+            temperature=0.0,
+            response_mime_type="application/json"
+        )
     )
 
-    texto_resp = response.text.strip()
-    texto_resp = re.sub(r'^```json\s*|\s*```$', '', texto_resp, flags=re.IGNORECASE).strip()
+    texto_resp = re.sub(r'^```json\s*|\s*```$', '', response.text.strip(), flags=re.IGNORECASE).strip()
     datos = json.loads(texto_resp)
 
     proveedor = str(datos.get("proveedor", "TICKET_FOTO")).strip().upper()
@@ -527,7 +539,6 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         nom_sug = str(it.get("nombre_eleventa_sugerido", desc_tk)).strip()
         pzs_paq = int(it.get("piezas_por_paquete", 1) or 1)
 
-        # Auto-aprendizaje: si la IA lo empató contra eleventa y no estaba en el diccionario, lo guarda sola
         if cod_sug and cod_sug != "PENDIENTE_ALTA" and id_tk:
             fue_nuevo = guardar_en_diccionario(proveedor, id_tk, desc_tk, cod_sug, nom_sug, pzs_paq)
             if fue_nuevo:
@@ -539,13 +550,13 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 "ID": id_tk,
                 "Texto_Original": desc_tk,
                 "Cantidad": int(cant) if cant.is_integer() else cant,
-                "Costo_Total_Linea": costo_tot,
+                "Costo_Total_Linea": round(costo_tot, 2),
                 "Codigo_Sugerido": cod_sug,
                 "Piezas_Por_Paquete": pzs_paq
             })
     return items, proveedor, aprendidos
 
-
+    
 def analizar_archivo_subido(ruta_archivo):
     nombre = os.path.basename(ruta_archivo)
     ext = os.path.splitext(nombre)[1].lower()
