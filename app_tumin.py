@@ -447,6 +447,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
        - Si hay anotación a mano indicando piezas sueltas (ej. "7 pzs" en Crossantines) -> usa ese número.
        - Si es caja/charola/tira tipo "12/1LT" -> 12. Si no es claro -> 1.
     9. El "proveedor" es quien EMITE la factura/ticket (ej. ABARROTES DEL CENTRO, GRUPO BIMBO). NUNCA uses el nombre del cliente/comprador (LUIS GERARDO REYES MURRIETA).
+    10. Si la página NO contiene renglones de productos (por ejemplo, si solo tiene totales, impuestos, sellos, firmas, dirección o pagaré), responde ÚNICAMENTE con: {"proveedor": "ABARROTES DEL CENTRO", "items": []}
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {
       "proveedor": "NOMBRE_PROVEEDOR_EN_MAYUSCULAS",
@@ -490,10 +491,18 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         datos_pag = json.loads(txt_foto)
 
         prov_pag = str(datos_pag.get("proveedor", "")).strip().upper()
+        if "LUIS GERARDO" in prov_pag or "REYES MURRIETA" in prov_pag:
+            prov_pag = "ABARROTES DEL CENTRO"
         if prov_pag and prov_pag != "TICKET_FOTO" and proveedor_detectado == "TICKET_FOTO":
             proveedor_detectado = prov_pag
 
-        items_foto.extend(datos_pag.get("items", []))
+        palabras_basura = ("PLAN DE ARROYOS", "TOTAL", "SUBTOTAL", "IMPORTE", "PAGARE", "PAGARÉ", "EFECTIVO", "IVA", "IEPS")
+        for it in datos_pag.get("items", []):
+            txt_it = str(it.get("texto_original", it.get("descripcion", ""))).upper().strip()
+            id_it = str(it.get("id", "")).upper().strip()
+            if not txt_it or any(b in txt_it or b in id_it for b in palabras_basura):
+                continue
+            items_foto.append(it)
     # Suma el IEPS / IVA en Python antes de cruzar (así nunca se pierde)
     for it in items_foto:
         imp_pct = float(it.get("impuesto_pct", 0) or 0)
