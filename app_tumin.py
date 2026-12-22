@@ -435,8 +435,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     1. NO omitas ni resumas ningún renglón de producto bajo "VENTA". Si el ticket tiene 15 renglones, devuelve los 15.
     2. IGNORA la sección "CAMBIO FISICO" (no la sumes al inventario).
     3. IGNORA la columna "Cve. Sat" / "ClaveProdServ". Si el ticket trae Código/SKU propio del proveedor úsalo en "id_ticket"; si NO trae código (como en tickets de Bimbo), deja "id_ticket" igual a la descripción limpia en mayúsculas.
-    4. En "costo_total_linea" pon el importe de la línea tal como aparece impreso en el ticket.
-       Si el ticket trae una columna de impuesto aparte (ej. "IMP." con 8.0% de IEPS o 16% de IVA) que NO esté sumada en el importe de la línea, pon ese número en "impuesto_pct" (ej. 8.0). Si dice 0.0% o si el precio ya incluye impuestos, pon 0.0.
+    4. Si el ticket/factura tiene columna "TOTAL" por línea (con IVA e IEPS ya sumados, como en facturas de Abarrotes del Centro), usa SIEMPRE esa columna "TOTAL" en "costo_total_linea" y pon "impuesto_pct": 0.0 para NO duplicar impuestos. Solo pon 8.0 o 16.0 en "impuesto_pct" si la línea NO incluye impuestos (como en tickets de Bimbo).
     5. Resta cualquier descuento/promoción que aparezca debajo del producto al "costo_total_linea".
     6. Ignora líneas de envío, flete, servicio o nota de crédito global.
     7. En "descripcion_ticket" NO uses acentos ni la letra ñ.
@@ -444,7 +443,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
        - Si es un paquete de venta individual en tienda (ej. Roles 6p 365g, Donita 8p, Mantecadas 6p, Bimbuñuelos 6p) -> 1 (NO pongas 6 ni 8 si se vende el paquete cerrado).
        - Si hay anotación a mano indicando piezas sueltas (ej. "7 pzs" en Crossantines) -> usa ese número.
        - Si es caja/charola/tira tipo "12/1LT" -> 12. Si no es claro -> 1.
-
+    9. El "proveedor" es quien EMITE la factura/ticket (ej. ABARROTES DEL CENTRO, GRUPO BIMBO). NUNCA uses el nombre del cliente/comprador (LUIS GERARDO REYES MURRIETA).
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {
       "proveedor": "NOMBRE_PROVEEDOR_EN_MAYUSCULAS",
