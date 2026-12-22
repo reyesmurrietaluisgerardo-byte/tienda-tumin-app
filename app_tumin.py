@@ -415,8 +415,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 paginas_img.append(p.to_image(resolution=180).original)
     else:
         paginas_img.append(Image.open(ruta_imagen))
-    else:
-        contenido_archivo = Image.open(ruta_imagen)
+
 
     catalogo_dic = diccionario_df[
         ["Proveedor", "Identificador_Ticket", "Referencia_Ticket", "Producto_Eleventa", "Codigo_Eleventa", "Piezas_Por_Paquete"]
