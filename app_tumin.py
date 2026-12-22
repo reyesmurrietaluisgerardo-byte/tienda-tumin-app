@@ -408,9 +408,13 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
 
     client = genai.Client(api_key=api_key)
     ext_archivo = os.path.splitext(ruta_imagen)[1].lower()
+    paginas_img = []
     if ext_archivo == ".pdf":
-        with open(ruta_imagen, "rb") as f:
-            contenido_archivo = types.Part.from_bytes(data=f.read(), mime_type="application/pdf")
+        with pdfplumber.open(ruta_imagen) as pdf:
+            for p in pdf.pages:
+                paginas_img.append(p.to_image(resolution=180).original)
+    else:
+        paginas_img.append(Image.open(ruta_imagen))
     else:
         contenido_archivo = Image.open(ruta_imagen)
 
@@ -460,29 +464,37 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     }
     """
 
-    # Paso 1: leer la foto (ligero, sin catálogo)
-    resp_foto = None
-    for intento in range(3):
-        try:
-            resp_foto = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=[contenido_archivo, prompt],
-                config=types.GenerateContentConfig(
-                    temperature=0.0,
-                    response_mime_type="application/json"
+    # Paso 1: leer UNA página a la vez y ACUMULAR todos los productos
+    items_foto = []
+    proveedor_detectado = "TICKET_FOTO"
+
+    for idx_pag, img_pag in enumerate(paginas_img, start=1):
+        resp_foto = None
+        for intento in range(3):
+            try:
+                resp_foto = client.models.generate_content(
+                    model="gemini-3.5-flash-lite",
+                    contents=[img_pag, prompt],
+                    config=types.GenerateContentConfig(
+                        temperature=0.0,
+                        response_mime_type="application/json"
+                    )
                 )
-            )
-            break
-        except Exception as e:
-            if intento == 2:
-                st.error(f"⚠️ Los servidores de Gemini están ocupados en este momento. Intenta de nuevo en unos segundos. ({e})")
-                st.stop()
-            time.sleep(2)
+                break
+            except Exception as e:
+                if intento == 2:
+                    st.error(f"⚠️ Error leyendo página {idx_pag}: {e}")
+                    st.stop()
+                time.sleep(2 * (intento + 1))
 
-    txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
-    datos_foto = json.loads(txt_foto)
-    items_foto = datos_foto.get("items", [])
+        txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
+        datos_pag = json.loads(txt_foto)
 
+        prov_pag = str(datos_pag.get("proveedor", "")).strip().upper()
+        if prov_pag and prov_pag != "TICKET_FOTO" and proveedor_detectado == "TICKET_FOTO":
+            proveedor_detectado = prov_pag
+
+        items_foto.extend(datos_pag.get("items", []))
     # Suma el IEPS / IVA en Python antes de cruzar (así nunca se pierde)
     for it in items_foto:
         imp_pct = float(it.get("impuesto_pct", 0) or 0)
@@ -512,7 +524,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
 
     Responde ÚNICAMENTE con un JSON válido (sin markdown):
     {{
-      "proveedor": "{datos_foto.get('proveedor', 'TICKET_FOTO')}",
+      "proveedor": "{proveedor_detectado}",
       "items": [
         {{
           "id_ticket": "...",
