@@ -407,7 +407,12 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         st.stop()
 
     client = genai.Client(api_key=api_key)
-    img = Image.open(ruta_imagen)
+    ext_archivo = os.path.splitext(ruta_imagen)[1].lower()
+    if ext_archivo == ".pdf":
+        with open(ruta_imagen, "rb") as f:
+            contenido_archivo = types.Part.from_bytes(data=f.read(), mime_type="application/pdf")
+    else:
+        contenido_archivo = Image.open(ruta_imagen)
 
     catalogo_dic = diccionario_df[
         ["Proveedor", "Identificador_Ticket", "Referencia_Ticket", "Producto_Eleventa", "Codigo_Eleventa", "Piezas_Por_Paquete"]
@@ -462,7 +467,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         try:
             resp_foto = client.models.generate_content(
                 model="gemini-3.5-flash-lite",
-                contents=[img, prompt],
+                contents=[contenido_archivo, prompt],
                 config=types.GenerateContentConfig(
                     temperature=0.0,
                     response_mime_type="application/json"
@@ -622,7 +627,8 @@ def analizar_archivo_subido(ruta_archivo):
             crudos = parsear_coca(ruta_archivo)
             proveedor_detectado = "COCA"
         else:
-            return [], [], "PDF_NO_RECONOCIDO", []
+            crudos, proveedor_detectado, aprendidos = parsear_foto_con_gemini(ruta_archivo, diccionario)
+            diccionario, combos_mixtos = cargar_diccionarios()
     elif ext in [".jpg", ".jpeg", ".png", ".webp"]:
         crudos, proveedor_detectado, aprendidos = parsear_foto_con_gemini(ruta_archivo, diccionario)
         # Recargamos diccionario por si la IA acaba de aprender productos nuevos
