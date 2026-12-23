@@ -468,8 +468,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     items_foto = []
     proveedor_detectado = "TICKET_FOTO"
 
-    modelos_respaldo = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
-
+    modelos_respaldo = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
     for idx_pag, img_pag in enumerate(paginas_img, start=1):
         resp_foto = None
         ultimo_error = None
@@ -556,9 +555,9 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     """
 
     response = None
-    ultimo_error_cruce = None
+    errores_cruce = []
     for mod in modelos_respaldo:
-        for intento in range(2):
+        for intento in range(3):
             try:
                 response = client.models.generate_content(
                     model=mod,
@@ -570,10 +569,14 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 )
                 break
             except Exception as e:
-                ultimo_error_cruce = e
+                errores_cruce.append(f"{mod} (intento {intento+1}): {e}")
                 time.sleep(3 * (intento + 1))
         if response is not None:
             break
+
+    if response is None:
+        st.error("⚠️ No se pudo cruzar con Gemini:\n\n" + "\n".join(errores_cruce[-3:]))
+        st.stop()
 
     if response is None:
         st.error(f"⚠️ Los servidores de Gemini están saturados en este momento. Intenta de nuevo en unos segundos. ({ultimo_error_cruce})")
