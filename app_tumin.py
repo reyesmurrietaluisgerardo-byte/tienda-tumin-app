@@ -496,11 +496,11 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         if prov_pag and prov_pag != "TICKET_FOTO" and proveedor_detectado == "TICKET_FOTO":
             proveedor_detectado = prov_pag
 
-        palabras_basura = ("PLAN DE ARROYOS", "TOTAL", "SUBTOTAL", "IMPORTE", "PAGARE", "PAGARÉ", "EFECTIVO", "IVA", "IEPS")
+        palabras_basura = ("PLAN DE ARROYOS", "SUBTOTAL", "PAGARE", "PAGARÉ", "IMPORTE EN LETRA", "AFECTO TASA")
         for it in datos_pag.get("items", []):
-            txt_it = str(it.get("texto_original", it.get("descripcion", ""))).upper().strip()
-            id_it = str(it.get("id", "")).upper().strip()
-            if not txt_it or any(b in txt_it or b in id_it for b in palabras_basura):
+            txt_it = str(it.get("descripcion_ticket", "")).upper().strip()
+            id_it = str(it.get("id_ticket", "")).upper().strip()
+            if any(b in txt_it or b in id_it for b in palabras_basura):
                 continue
             items_foto.append(it)
     # Suma el IEPS / IVA en Python antes de cruzar (así nunca se pierde)
