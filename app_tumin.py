@@ -412,7 +412,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     if ext_archivo == ".pdf":
         with pdfplumber.open(ruta_imagen) as pdf:
             for p in pdf.pages:
-                paginas_img.append(p.to_image(resolution=180).original)
+                paginas_img.append(p.to_image(resolution=250).original)
     else:
         paginas_img.append(Image.open(ruta_imagen))
 
@@ -468,24 +468,32 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     items_foto = []
     proveedor_detectado = "TICKET_FOTO"
 
+    modelos_respaldo = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+
     for idx_pag, img_pag in enumerate(paginas_img, start=1):
         resp_foto = None
-        for intento in range(3):
-            try:
-                resp_foto = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=[img_pag, prompt],
-                    config=types.GenerateContentConfig(
-                        temperature=0.0,
-                        response_mime_type="application/json"
+        ultimo_error = None
+        for mod in modelos_respaldo:
+            for intento in range(2):
+                try:
+                    resp_foto = client.models.generate_content(
+                        model=mod,
+                        contents=[img_pag, prompt],
+                        config=types.GenerateContentConfig(
+                            temperature=0.0,
+                            response_mime_type="application/json"
+                        )
                     )
-                )
+                    break
+                except Exception as e:
+                    ultimo_error = e
+                    time.sleep(2 * (intento + 1))
+            if resp_foto is not None:
                 break
-            except Exception as e:
-                if intento == 2:
-                    st.error(f"⚠️ Error leyendo página {idx_pag}: {e}")
-                    st.stop()
-                time.sleep(2 * (intento + 1))
+
+        if resp_foto is None:
+            st.error(f"⚠️ Error leyendo página {idx_pag}: {ultimo_error}")
+            st.stop()
 
         txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
         datos_pag = json.loads(txt_foto)
@@ -548,22 +556,28 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     """
 
     response = None
-    for intento in range(3):
-        try:
-            response = client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=prompt_cruce,
-                config=types.GenerateContentConfig(
-                    temperature=0.0,
-                    response_mime_type="application/json"
+    ultimo_error_cruce = None
+    for mod in modelos_respaldo:
+        for intento in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=mod,
+                    contents=prompt_cruce,
+                    config=types.GenerateContentConfig(
+                        temperature=0.0,
+                        response_mime_type="application/json"
+                    )
                 )
-            )
+                break
+            except Exception as e:
+                ultimo_error_cruce = e
+                time.sleep(3 * (intento + 1))
+        if response is not None:
             break
-        except Exception as e:
-            if intento == 2:
-                st.error(f"⚠️ Los servidores de Gemini están saturados en este momento. Intenta de nuevo en unos segundos. ({e})")
-                st.stop()
-            time.sleep(3 * (intento + 1))
+
+    if response is None:
+        st.error(f"⚠️ Los servidores de Gemini están saturados en este momento. Intenta de nuevo en unos segundos. ({ultimo_error_cruce})")
+        st.stop()
 
     texto_resp = re.sub(r'^```json\s*|\s*```$', '', response.text.strip(), flags=re.IGNORECASE).strip()
     datos = json.loads(texto_resp)
@@ -581,6 +595,9 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         )
     )
 
+    def extraer_medida(texto):
+        return set(re.findall(r'(\d+(?:\.\d+)?)\s*(ML|LT|L|GR|G|KG)\b', str(texto).upper()))
+
     for it in datos.get("items", []):
         cant = float(it.get("cantidad", 1))
         costo_tot = float(it.get("costo_total_linea", 0))
@@ -589,6 +606,13 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
         cod_sug = str(it.get("codigo_eleventa_sugerido", "PENDIENTE_ALTA")).strip()
         nom_sug = str(it.get("nombre_eleventa_sugerido", desc_tk)).strip()
         pzs_paq = int(it.get("piezas_por_paquete", 1) or 1)
+
+        # Freno por contenido neto: si el ticket y eleventa traen medidas distintas (ej. 946ML vs 200ML), no lo guarda mal
+        if cod_sug and cod_sug != "PENDIENTE_ALTA":
+            med_tk = extraer_medida(desc_tk)
+            med_el = extraer_medida(nom_sug)
+            if med_tk and med_el and med_tk != med_el:
+                cod_sug = "PENDIENTE_ALTA"
 
         if cod_sug and cod_sug != "PENDIENTE_ALTA" and id_tk:
             clave = (proveedor, id_tk)
