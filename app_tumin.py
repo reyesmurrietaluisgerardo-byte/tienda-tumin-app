@@ -468,11 +468,20 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     items_foto = []
     proveedor_detectado = "TICKET_FOTO"
 
-    modelos_respaldo = ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    
+        
+    modelos_lectura = [
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-helium",
+    ]
+
     for idx_pag, img_pag in enumerate(paginas_img, start=1):
         resp_foto = None
-        ultimo_error = None
-        for mod in modelos_respaldo:
+        errores_lectura = []
+        modelo_usado = None
+        for mod in modelos_lectura:
             for intento in range(2):
                 try:
                     resp_foto = client.models.generate_content(
@@ -483,16 +492,19 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                             response_mime_type="application/json"
                         )
                     )
+                    modelo_usado = mod
                     break
                 except Exception as e:
-                    ultimo_error = e
+                    errores_lectura.append(f"{mod} (intento {intento+1}): {e}")
                     time.sleep(2 * (intento + 1))
             if resp_foto is not None:
                 break
 
         if resp_foto is None:
-            st.error(f"⚠️ Error leyendo página {idx_pag}: {ultimo_error}")
+            st.error(f"⚠️ Error leyendo página {idx_pag}:\n\n" + "\n".join(errores_lectura[-3:]))
             st.stop()
+
+        st.caption(f"📄 Página {idx_pag} leída con: `{modelo_usado}`")
 
         txt_foto = re.sub(r'^```json\s*|\s*```$', '', resp_foto.text.strip(), flags=re.IGNORECASE).strip()
         datos_pag = json.loads(txt_foto)
@@ -554,9 +566,11 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     }}
     """
 
+    
+    modelos_cruce = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
     response = None
     errores_cruce = []
-    for mod in modelos_respaldo:
+    for mod in modelos_cruce:
         for intento in range(3):
             try:
                 response = client.models.generate_content(
@@ -577,10 +591,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     if response is None:
         st.error("⚠️ No se pudo cruzar con Gemini:\n\n" + "\n".join(errores_cruce[-3:]))
         st.stop()
-
-    if response is None:
-        st.error(f"⚠️ Los servidores de Gemini están saturados en este momento. Intenta de nuevo en unos segundos. ({ultimo_error_cruce})")
-        st.stop()
+        
 
     texto_resp = re.sub(r'^```json\s*|\s*```$', '', response.text.strip(), flags=re.IGNORECASE).strip()
     datos = json.loads(texto_resp)
@@ -1157,13 +1168,4 @@ with tab4:
             st.dataframe(pd.read_excel(os.path.join(CARPETA_SALIDA, al)), use_container_width=True)
     else:
         st.success("Sin alertas de subida de precios pendientes.")
-    st.divider()
-    if st.button("🔎 Ver modelos disponibles en mi API Key"):
-        api_key = st.secrets["GEMINI_API_KEY"] if "GEMINI_API_KEY" in st.secrets else open(ARCHIVO_API_KEY).read().strip()
-        client = genai.Client(api_key=api_key)
-        modelos = [
-            m.name.replace("models/", "")
-            for m in client.models.list()
-            if "gemini" in m.name.lower()
-        ]
-        st.write(sorted(modelos))
+    
