@@ -1157,3 +1157,13 @@ with tab4:
             st.dataframe(pd.read_excel(os.path.join(CARPETA_SALIDA, al)), use_container_width=True)
     else:
         st.success("Sin alertas de subida de precios pendientes.")
+    st.divider()
+    if st.button("🔎 Ver modelos disponibles en mi API Key"):
+        api_key = st.secrets["GEMINI_API_KEY"] if "GEMINI_API_KEY" in st.secrets else open(ARCHIVO_API_KEY).read().strip()
+        client = genai.Client(api_key=api_key)
+        modelos = [
+            m.name.replace("models/", "")
+            for m in client.models.list()
+            if "gemini" in m.name.lower()
+        ]
+        st.write(sorted(modelos))
