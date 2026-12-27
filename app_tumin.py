@@ -1041,20 +1041,26 @@ with tab1:
             df_pend_edit = st.data_editor(df_pend, width="stretch")
 
             if st.button("💾 Guardar Pendientes en Diccionario y Re-procesar"):
+                catalogo_el = cargar_catalogo_eleventa()
+                mapa_nombres = {
+                    normalizar_codigo(p["Codigo_Eleventa"]): p["Producto_Eleventa"]
+                    for p in catalogo_el
+                }
                 guardados = 0
                 for _, row in df_pend_edit.iterrows():
                     cod = str(row.get("Codigo_Eleventa", "")).strip()
                     if cod:
+                        nom_el = mapa_nombres.get(normalizar_codigo(cod), row.get("Texto_Original", ""))
                         guardar_en_diccionario(
                             row.get("Proveedor", st.session_state.get("prov", "VARIOS")),
                             row.get("ID", ""),
                             row.get("Texto_Original", ""),
                             cod,
-                            row.get("Texto_Original", ""),
+                            nom_el,
                             int(row.get("Piezas_Por_Paquete", 1))
                         )
-                        guardados += 1
-                if guardados > 0:
+                        guardados += 1             
+                    if guardados > 0:
                     st.success(f"✅ {guardados} producto(s) guardados en el Diccionario Maestro. Re-procesando...")
                     filas_ok, pendientes_nuevos, prov, aprendidos = analizar_archivo_subido(st.session_state["ruta_temp"])
                     st.session_state["filas_ok"] = filas_ok
