@@ -92,10 +92,10 @@ def cargar_diccionarios():
     return df_main, df_combos
 
 def normalizar_codigo(codigo):
-    """Quita ceros a la izquierda en códigos de barras (ej. UPC-14 '0750...' -> EAN-13 '750...')."""
+    """Quita ceros a la izquierda en cualquier código numérico (ej. '020070102' -> '20070102')."""
     c = str(codigo or "").strip().upper()
-    if c.isdigit() and len(c) == 14 and c.startswith("0"):
-        return c[1:]
+    if c.isdigit():
+        return c.lstrip("0") or "0"
     return c
 
 def cargar_catalogo_eleventa():
@@ -156,12 +156,13 @@ def subir_a_google_drive(ruta_local, nombre_archivo):
 def guardar_en_diccionario(proveedor, id_ticket, ref_ticket, codigo_el, prod_el, piezas_paq):
     prov_u = proveedor.strip().upper()
     id_u = id_ticket.strip().upper()
+    id_norm = normalizar_codigo(id_u)
 
     # Usa la copia en caché (evita el error 429 de lecturas por minuto)
     df_actual, _ = cargar_diccionarios()
     existe = df_actual[
         (df_actual["Proveedor"] == prov_u) &
-        (df_actual["Identificador_Ticket"] == id_u)
+        (df_actual["Identificador_Ticket"].apply(normalizar_codigo) == id_norm)
     ]
     if not existe.empty:
         return False
@@ -605,7 +606,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
     claves_existentes = set(
         zip(
             diccionario_df["Proveedor"].fillna("").astype(str).str.strip().str.upper(),
-            diccionario_df["Identificador_Ticket"].fillna("").astype(str).str.strip().str.upper()
+            diccionario_df["Identificador_Ticket"].fillna("").apply(normalizar_codigo)
         )
     )
 
@@ -629,7 +630,7 @@ def parsear_foto_con_gemini(ruta_imagen, diccionario_df):
                 cod_sug = "PENDIENTE_ALTA"
 
         if cod_sug and cod_sug != "PENDIENTE_ALTA" and id_tk:
-            clave = (proveedor, id_tk)
+            clave = (proveedor, normalizar_codigo(id_tk))
             if clave not in claves_existentes:
                 claves_existentes.add(clave)
                 nuevos_para_sheets.append([
