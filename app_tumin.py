@@ -1059,8 +1059,8 @@ with tab1:
                             nom_el,
                             int(row.get("Piezas_Por_Paquete", 1))
                         )
-                        guardados += 1             
-                    if guardados > 0:
+                        guardados += 1
+                if guardados > 0:
                     st.success(f"✅ {guardados} producto(s) guardados en el Diccionario Maestro. Re-procesando...")
                     filas_ok, pendientes_nuevos, prov, aprendidos = analizar_archivo_subido(st.session_state["ruta_temp"])
                     st.session_state["filas_ok"] = filas_ok
